@@ -1,0 +1,43 @@
+name: magic_browser
+description: Magic Browser (com.shibaji.magic) - Multi-Platform (Android, iOS, Windows, macOS, Linux) Brave-style Browser with Auto-Update (Download, Install & Restart) from imshibaji/MagicBrowser, GitHub Actions CI/CD, Day/Night Theme, Multi-Tab Normal & Incognito, Default-ON Shields, Background Play, PiP, Direct Stream Downloader, and 144p-4K FFmpeg Converter.
+publish_to: 'none'
+version: 1.0.12+13
+
+environment:
+  sdk: '>=3.12.0 <4.0.0'
+  flutter: '>=3.44.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_inappwebview: ^6.1.5
+  ffmpeg_kit_flutter_new: ^6.0.0
+  dio: ^5.11.1
+  path_provider: ^2.1.7
+  gal: ^3.0.2
+  permission_handler: ^13.1.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.3
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  macos:
+    generate: true
+    image_path: "assets/icon/magic_browser_icon.png"
+  windows:
+    generate: true
+    image_path: "assets/icon/magic_browser_icon.png"
+  image_path: "assets/icon/magic_browser_icon.png"
+  adaptive_icon_background: "#0D1321"
+  adaptive_icon_foreground: "assets/icon/magic_browser_icon.png"
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/

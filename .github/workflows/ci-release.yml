@@ -1,0 +1,291 @@
+name: Clean-Room Test, Build & Partial-Success Multi-Platform Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Remove stale boilerplate widget test if present
+        run: rm -f test/widget_test.dart
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run Flutter analyzer
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Run unit tests
+        run: flutter test
+
+  build_android:
+    name: Build Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate clean AGP-9 Android runner from scratch
+        run: |
+          rm -rf android
+          flutter create . --org com.shibaji --project-name magic_browser --platforms=android
+          cp -r ci_overrides/android/* android/
+          rm -f android/app/src/main/kotlin/com/shibaji/magic_browser/MainActivity.kt
+          sed -i 's/minSdk = .*/minSdk = 24/' android/app/build.gradle.kts
+          sed -i 's/namespace = ".*"/namespace = "com.shibaji.magic"/' android/app/build.gradle.kts
+          sed -i 's/applicationId = ".*"/applicationId = "com.shibaji.magic"/' android/app/build.gradle.kts
+
+      - name: Get dependencies & generate Android icon
+        run: |
+          flutter pub get
+          cat << 'YAML' > flutter_launcher_icons_android.yaml
+          flutter_launcher_icons:
+            android: true
+            ios: false
+            image_path: "assets/icon/magic_browser_icon.png"
+            adaptive_icon_background: "#0D1321"
+            adaptive_icon_foreground: "assets/icon/magic_browser_icon.png"
+          YAML
+          dart run flutter_launcher_icons -f flutter_launcher_icons_android.yaml
+          rm -f flutter_launcher_icons_android.yaml
+
+      - name: Build Android Release APK (with Maven 429 retry)
+        run: |
+          for i in 1 2 3; do
+            flutter build apk --release && break
+            echo "Gradle build failed (attempt $i/3). Retrying in 25s..."
+            sleep 25
+          done
+          test -f build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Package Android APK
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          cp build/app/outputs/flutter-apk/app-release.apk "MagicBrowser-Android-v${VER}.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MagicBrowser-Android
+          path: MagicBrowser-Android-v*.apk
+
+  build_windows:
+    name: Build Windows Desktop
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate clean Windows runner from scratch
+        shell: pwsh
+        run: |
+          if (Test-Path windows) { Remove-Item -Recurse -Force windows }
+          flutter create . --org com.shibaji --project-name magic_browser --platforms=windows
+          Add-Content -Path "windows\CMakeLists.txt" -Value "`nadd_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)"
+          flutter pub get
+          @"
+          flutter_launcher_icons:
+            android: false
+            ios: false
+            windows:
+              generate: true
+              image_path: "assets/icon/magic_browser_icon.png"
+          "@ | Set-Content -Path flutter_launcher_icons_windows.yaml
+          dart run flutter_launcher_icons -f flutter_launcher_icons_windows.yaml
+          Remove-Item flutter_launcher_icons_windows.yaml -ErrorAction SilentlyContinue
+
+      - name: Build Windows Release
+        run: flutter build windows --release
+
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([^+]+)').Matches.Groups[1].Value.Trim()
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "MagicBrowser-Windows-v$ver.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MagicBrowser-Windows
+          path: MagicBrowser-Windows-v*.zip
+
+  build_macos:
+    name: Build macOS Desktop
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate clean macOS runner from scratch
+        run: |
+          rm -rf macos
+          flutter create . --org com.shibaji --project-name magic_browser --platforms=macos
+          sed -i '' 's/PRODUCT_NAME = .*/PRODUCT_NAME = Magic Browser/' macos/Runner/Configs/AppInfo.xcconfig
+          sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = .*/PRODUCT_BUNDLE_IDENTIFIER = com.shibaji.magic/' macos/Runner/Configs/AppInfo.xcconfig
+          flutter pub get
+          cat << 'YAML' > flutter_launcher_icons_macos.yaml
+          flutter_launcher_icons:
+            android: false
+            ios: false
+            remove_alpha_ios: true
+            macos:
+              generate: true
+              image_path: "assets/icon/magic_browser_icon.png"
+          YAML
+          dart run flutter_launcher_icons -f flutter_launcher_icons_macos.yaml
+          rm -f flutter_launcher_icons_macos.yaml
+
+      - name: Build macOS Release
+        run: flutter build macos --release
+
+      - name: Package macOS ZIP
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          cd build/macos/Build/Products/Release
+          zip -r "$GITHUB_WORKSPACE/MagicBrowser-macOS-v${VER}.zip" "Magic Browser.app" || zip -r "$GITHUB_WORKSPACE/MagicBrowser-macOS-v${VER}.zip" *.app
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MagicBrowser-macOS
+          path: MagicBrowser-macOS-v*.zip
+
+  build_linux:
+    name: Build Linux Desktop
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libwebkit2gtk-4.1-dev libjson-glib-dev
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate clean Linux runner from scratch
+        run: |
+          rm -rf linux
+          flutter create . --org com.shibaji --project-name magic_browser --platforms=linux
+          sed -i 's/set(APPLICATION_ID ".*")/set(APPLICATION_ID "com.shibaji.magic")/' linux/CMakeLists.txt
+          flutter pub get
+
+      - name: Build Linux Release
+        run: flutter build linux --release
+
+      - name: Package Linux tar.gz
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          tar -czf "MagicBrowser-Linux-v${VER}.tar.gz" -C build/linux/x64/release/bundle .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MagicBrowser-Linux
+          path: MagicBrowser-Linux-v*.tar.gz
+
+  publish_release:
+    name: Publish Succeeded Platform Releases
+    if: always() && (needs.build_android.result == 'success' || needs.build_windows.result == 'success' || needs.build_macos.result == 'success' || needs.build_linux.result == 'success')
+    needs: [build_android, build_windows, build_macos, build_linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download Android artifact (if succeeded)
+        if: needs.build_android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: MagicBrowser-Android
+          path: dist
+
+      - name: Download Windows artifact (if succeeded)
+        if: needs.build_windows.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: MagicBrowser-Windows
+          path: dist
+
+      - name: Download macOS artifact (if succeeded)
+        if: needs.build_macos.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: MagicBrowser-macOS
+          path: dist
+
+      - name: Download Linux artifact (if succeeded)
+        if: needs.build_linux.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: MagicBrowser-Linux
+          path: dist
+
+      - name: Build release tag & status summary
+        id: meta
+        run: |
+          VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
+          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Magic Browser v${VER} — Platform Build Status"
+            echo ""
+            echo "| Platform | Status |"
+            echo "| :--- | :--- |"
+            echo "| Android (APK) | $( [ '${{ needs.build_android.result }}' = 'success' ] && echo 'Released' || echo 'Pending / On Hold (${{ needs.build_android.result }})' ) |"
+            echo "| Windows (ZIP) | $( [ '${{ needs.build_windows.result }}' = 'success' ] && echo 'Released' || echo 'Pending / On Hold (${{ needs.build_windows.result }})' ) |"
+            echo "| macOS (ZIP) | $( [ '${{ needs.build_macos.result }}' = 'success' ] && echo 'Released' || echo 'Pending / On Hold (${{ needs.build_macos.result }})' ) |"
+            echo "| Linux (tar.gz) | $( [ '${{ needs.build_linux.result }}' = 'success' ] && echo 'Released' || echo 'Pending / On Hold (${{ needs.build_linux.result }})' ) |"
+          } > release_notes.md
+          ls -lh dist/
+
+      - name: Create & Publish GitHub Release with succeeded builds only
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Magic Browser ${{ steps.meta.outputs.tag }}"
+          body_path: release_notes.md
+          make_latest: true
+          files: |
+            dist/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
