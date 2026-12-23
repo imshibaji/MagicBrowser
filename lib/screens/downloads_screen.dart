@@ -30,7 +30,7 @@ class DownloadsScreen extends StatelessWidget {
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
-                  'No downloaded videos yet.\nPlay a video on any webpage, tap the red Download button, choose your filename and resolution (144p–4K).',
+                  'No downloaded media yet.\nPlay a video or audio on any webpage, tap the red Download button, choose your filename and resolution (144p–4K).',
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -43,8 +43,12 @@ class DownloadsScreen extends StatelessWidget {
             separatorBuilder: (_, __) => const SizedBox(height: 10),
             itemBuilder: (context, index) {
               final task = tasks[index];
-              final isActive = task.status == TaskStatus.running ||
-                  task.status == TaskStatus.converting;
+              final isRunning = task.status == TaskStatus.running;
+              final isPaused = task.status == TaskStatus.paused;
+              final isConverting = task.status == TaskStatus.converting;
+              final isActive = isRunning || isConverting;
+              final isFailedOrCancelled = task.status == TaskStatus.failed ||
+                  task.status == TaskStatus.cancelled;
               final isDone = task.status == TaskStatus.completed;
 
               return Card(
@@ -55,6 +59,14 @@ class DownloadsScreen extends StatelessWidget {
                     children: [
                       Row(
                         children: [
+                          Icon(
+                            task.isAudio
+                                ? Icons.audiotrack_rounded
+                                : Icons.video_file_outlined,
+                            size: 20,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 8),
                           Expanded(
                             child: Text(
                               task.displayLabel,
@@ -88,6 +100,21 @@ class DownloadsScreen extends StatelessWidget {
                               ),
                             ),
                           ),
+                          if (isRunning)
+                            IconButton(
+                              tooltip: 'Pause',
+                              icon: const Icon(Icons.pause_rounded, size: 21),
+                              onPressed: () => downloadManager.pauseTask(task),
+                            ),
+                          if (isPaused)
+                            IconButton(
+                              tooltip: 'Resume',
+                              icon: const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 21,
+                              ),
+                              onPressed: () => downloadManager.resumeTask(task),
+                            ),
                           IconButton(
                             tooltip: isActive ? 'Cancel' : 'Delete',
                             icon: Icon(
@@ -120,13 +147,38 @@ class DownloadsScreen extends StatelessWidget {
                           ),
                         ),
                       ],
-                      if (isActive) ...[
+                      if (isActive || isPaused) ...[
                         const SizedBox(height: 8),
                         LinearProgressIndicator(
                           value: task.progress > 0 ? task.progress : null,
-                          color: task.status == TaskStatus.converting
+                          color: isConverting
                               ? Colors.orange
-                              : null,
+                              : (isPaused ? Colors.grey : null),
+                        ),
+                      ],
+                      if (isPaused || isFailedOrCancelled) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            if (isPaused)
+                              FilledButton.tonalIcon(
+                                onPressed: () =>
+                                    downloadManager.resumeTask(task),
+                                icon: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Resume'),
+                              ),
+                            if (isFailedOrCancelled)
+                              FilledButton.tonalIcon(
+                                onPressed: () =>
+                                    downloadManager.retryTask(task),
+                                icon: const Icon(Icons.refresh_rounded, size: 18),
+                                label: const Text('Retry'),
+                              ),
+                          ],
                         ),
                       ],
                       if (isDone) ...[
@@ -135,22 +187,26 @@ class DownloadsScreen extends StatelessWidget {
                           spacing: 8,
                           runSpacing: 8,
                           children: [
-                            FilledButton.icon(
-                              onPressed: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => LocalVideoPlayerScreen(
-                                      task: task,
-                                      downloadManager: downloadManager,
-                                      onConvertRequested: () =>
-                                          onConvertRequested(task.outputPath),
+                            if (!task.isAudio)
+                              FilledButton.icon(
+                                onPressed: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => LocalVideoPlayerScreen(
+                                        task: task,
+                                        downloadManager: downloadManager,
+                                        onConvertRequested: () =>
+                                            onConvertRequested(task.outputPath),
+                                      ),
                                     ),
-                                  ),
-                                );
-                              },
-                              icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                              label: const Text('Play'),
-                            ),
+                                  );
+                                },
+                                icon: const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 19,
+                                ),
+                                label: const Text('Play'),
+                              ),
                             FilledButton.tonalIcon(
                               onPressed: () async {
                                 final msg =
@@ -162,35 +218,37 @@ class DownloadsScreen extends StatelessWidget {
                               icon: const Icon(Icons.share, size: 17),
                               label: const Text('Share / Folder'),
                             ),
-                            OutlinedButton.icon(
-                              onPressed: () async {
-                                final err =
-                                    await downloadManager.saveToGallery(task);
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      err ?? 'Saved to Gallery (Magic Browser)',
+                            if (!task.isAudio)
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  final err =
+                                      await downloadManager.saveToGallery(task);
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        err ?? 'Saved to Gallery (Magic Browser)',
+                                      ),
                                     ),
-                                  ),
-                                );
-                              },
-                              icon: Icon(
-                                task.savedToGallery
-                                    ? Icons.check_circle
-                                    : Icons.photo_library_outlined,
-                                size: 17,
+                                  );
+                                },
+                                icon: Icon(
+                                  task.savedToGallery
+                                      ? Icons.check_circle
+                                      : Icons.photo_library_outlined,
+                                  size: 17,
+                                ),
+                                label: Text(
+                                  task.savedToGallery ? 'Saved' : 'Gallery',
+                                ),
                               ),
-                              label: Text(
-                                task.savedToGallery ? 'Saved' : 'Gallery',
+                            if (!task.isAudio)
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    onConvertRequested(task.outputPath),
+                                icon: const Icon(Icons.tune, size: 17),
+                                label: const Text('Convert'),
                               ),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () =>
-                                  onConvertRequested(task.outputPath),
-                              icon: const Icon(Icons.tune, size: 17),
-                              label: const Text('Convert'),
-                            ),
                             IconButton(
                               tooltip: 'Copy path',
                               icon: const Icon(Icons.copy_rounded, size: 18),

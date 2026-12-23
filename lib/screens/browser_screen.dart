@@ -1307,7 +1307,7 @@ class _BrowserScreenState extends State<BrowserScreen>
   void _showResolutionPickerDialog(DetectedVideo video) {
     final nameController = TextEditingController(text: video.title);
     final defRes = widget.settings.defaultDownloadResolution;
-    ResolutionPreset? selectedPreset = defRes == 'original'
+    ResolutionPreset? selectedPreset = (video.isAudio || defRes == 'original')
         ? null
         : ResolutionPreset.all.firstWhere(
             (p) => p.id == defRes,
@@ -1345,7 +1345,7 @@ class _BrowserScreenState extends State<BrowserScreen>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Choose Video Name & Resolution',
+                              video.isAudio ? 'Save Audio File' : 'Choose Video Name & Resolution',
                               style: Theme.of(context)
                                   .textTheme
                                   .titleMedium
@@ -1469,6 +1469,68 @@ class _BrowserScreenState extends State<BrowserScreen>
     );
   }
 
+  void _showStreamPreviewDialog(DetectedVideo video) {
+    final safeUrl = video.url.replaceAll('"', '&quot;');
+    final mediaTag = video.isAudio
+        ? '<audio controls autoplay style="width:100%;" src="$safeUrl"></audio>'
+        : '<video controls autoplay playsinline style="width:100%;max-height:55vh;background:#000;" src="$safeUrl"></video>';
+    final html = '''
+<!doctype html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html, body { margin: 0; padding: 12px; background: #0d1117; color: #e6edf3; font-family: sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100%; box-sizing: border-box; }
+</style>
+</head>
+<body>$mediaTag</body>
+</html>
+''';
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(
+          video.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        contentPadding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+        content: SizedBox(
+          width: 420,
+          height: video.isAudio ? 110 : 260,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: InAppWebView(
+              initialData: InAppWebViewInitialData(
+                data: html,
+                baseUrl: WebUri(video.pageUrl.isNotEmpty ? video.pageUrl : video.url),
+              ),
+              initialSettings: InAppWebViewSettings(
+                javaScriptEnabled: true,
+                mediaPlaybackRequiresUserGesture: false,
+                allowsInlineMediaPlayback: true,
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Close'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.pop(dialogCtx);
+              _showResolutionPickerDialog(video);
+            },
+            icon: const Icon(Icons.download, size: 18),
+            label: Text(video.isAudio ? 'Download Audio' : 'Download'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showDetectedVideosSheet() {
     _activeTab.controller?.evaluateJavascript(
       source: 'if (window.__vidBrowserScanNow) window.__vidBrowserScanNow();',
@@ -1513,7 +1575,7 @@ class _BrowserScreenState extends State<BrowserScreen>
                   ],
                 ),
                 const Text(
-                  'Tracks direct MP4/WebM and non-DRM HLS (.m3u8) / DASH (.mpd) streams. DRM-protected streams are skipped.',
+                  'Tracks direct MP4/WebM/MP3/M4A and non-DRM HLS (.m3u8) / DASH (.mpd) streams. DRM-protected streams are skipped.',
                   style: TextStyle(fontSize: 12, color: Colors.grey),
                 ),
                 if (_activeTab.hasDrmProtectedVideo) ...[
@@ -1562,11 +1624,13 @@ class _BrowserScreenState extends State<BrowserScreen>
                               child: ListTile(
                                 leading: CircleAvatar(
                                   child: Text(
-                                    v.streamType == StreamType.direct
-                                        ? 'MP4'
-                                        : v.streamType == StreamType.hls
-                                            ? 'HLS'
-                                            : 'MPD',
+                                    v.isAudio
+                                        ? 'AUD'
+                                        : v.streamType == StreamType.direct
+                                            ? 'MP4'
+                                            : v.streamType == StreamType.hls
+                                                ? 'HLS'
+                                                : 'MPD',
                                     style: const TextStyle(fontSize: 10),
                                   ),
                                 ),
@@ -1579,13 +1643,27 @@ class _BrowserScreenState extends State<BrowserScreen>
                                   '${v.typeBadge} • ${v.resolutionLabel} • ${v.durationLabel} • ${v.sourceSizeLabel}',
                                   style: const TextStyle(fontSize: 12),
                                 ),
-                                trailing: FilledButton.icon(
-                                  onPressed: () {
-                                    Navigator.pop(ctx);
-                                    _showResolutionPickerDialog(v);
-                                  },
-                                  icon: const Icon(Icons.download, size: 18),
-                                  label: const Text('Quality'),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (v.streamType == StreamType.direct)
+                                      IconButton(
+                                        tooltip: 'Preview',
+                                        icon: const Icon(Icons.play_circle_outline),
+                                        onPressed: () {
+                                          Navigator.pop(ctx);
+                                          _showStreamPreviewDialog(v);
+                                        },
+                                      ),
+                                    FilledButton.icon(
+                                      onPressed: () {
+                                        Navigator.pop(ctx);
+                                        _showResolutionPickerDialog(v);
+                                      },
+                                      icon: const Icon(Icons.download, size: 18),
+                                      label: Text(v.isAudio ? 'Save' : 'Quality'),
+                                    ),
+                                  ],
                                 ),
                               ),
                             );

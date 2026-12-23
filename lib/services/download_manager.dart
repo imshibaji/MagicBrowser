@@ -29,6 +29,7 @@ class DownloadManager extends ChangeNotifier {
   final List<DownloadTaskItem> _tasks = [];
   final Map<String, CancelToken> _dioCancelTokens = {};
   final Map<String, int> _ffmpegSessionIds = {};
+  final Set<String> _pausedTaskIds = {};
 
   List<DownloadTaskItem> get tasks => List.unmodifiable(_tasks);
 
@@ -49,14 +50,14 @@ class DownloadManager extends ChangeNotifier {
         .replaceAll(RegExp(r'[^a-zA-Z0-9 _-]'), '')
         .trim()
         .replaceAll(RegExp(r'\s+'), '_');
-    if (cleaned.isEmpty) return 'video_${DateTime.now().millisecondsSinceEpoch}';
+    if (cleaned.isEmpty) return 'media_${DateTime.now().millisecondsSinceEpoch}';
     return cleaned.length > 60 ? cleaned.substring(0, 60) : cleaned;
   }
 
-  /// Downloads a video with the user's chosen filename and optional target
-  /// resolution (`144p`–`2160p`). If [targetResolution] is provided, the video
-  /// is automatically converted right after downloading and saved as
-  /// `<customName>_<resolution>.mp4`.
+  /// Downloads a video or direct audio file with the user's chosen filename
+  /// and optional target resolution (`144p`–`2160p` for videos). If
+  /// [targetResolution] is provided for a video, it is automatically converted
+  /// right after downloading and saved as `<customName>_<resolution>.mp4`.
   Future<DownloadTaskItem> enqueueDownload(
     DetectedVideo video, {
     String? customName,
@@ -70,15 +71,18 @@ class DownloadManager extends ChangeNotifier {
             : video.title;
     final safeName = _sanitizeFileName(finalName);
 
-    final ext = (targetResolution == null &&
-            video.streamType == StreamType.direct &&
-            video.mimeType.toLowerCase().contains('webm'))
-        ? 'webm'
-        : 'mp4';
+    final effectiveResolution = video.isAudio ? null : targetResolution;
+    final ext = effectiveResolution != null
+        ? 'mp4'
+        : (video.streamType == StreamType.direct
+            ? video.fileExtensionHint
+            : 'mp4');
 
-    final fileTag = targetResolution?.id ?? 'original';
+    final fileTag = video.isAudio
+        ? 'audio'
+        : (effectiveResolution?.id ?? 'original');
     final outputPath = '${dir.path}/${safeName}_$fileTag.$ext';
-    final tempPath = targetResolution != null
+    final tempPath = effectiveResolution != null
         ? '${dir.path}/.tmp_${safeName}_$id.mp4'
         : outputPath;
 
@@ -86,8 +90,9 @@ class DownloadManager extends ChangeNotifier {
       id: id,
       video: video,
       customName: finalName,
-      targetResolution: targetResolution,
+      targetResolution: effectiveResolution,
       outputPath: tempPath,
+      finalOutputPath: outputPath,
       status: TaskStatus.running,
       statusMessage: 'Starting download...',
     );
@@ -103,59 +108,135 @@ class DownloadManager extends ChangeNotifier {
       return task;
     }
 
-    if (video.streamType == StreamType.hls ||
-        video.streamType == StreamType.dash) {
-      unawaited(_downloadAdaptiveStream(task, finalOutputPath: outputPath));
-    } else {
-      unawaited(_downloadDirectFile(task, finalOutputPath: outputPath));
-    }
+    _startTask(task, resumeFromExisting: false);
     return task;
+  }
+
+  void _startTask(DownloadTaskItem task, {required bool resumeFromExisting}) {
+    _pausedTaskIds.remove(task.id);
+    task.status = TaskStatus.running;
+    task.speedBytesPerSec = 0;
+    task.etaSeconds = null;
+    if (!resumeFromExisting) {
+      task.progress = 0.0;
+      task.bytesDownloaded = 0;
+      task.statusMessage = 'Starting download...';
+    } else {
+      task.statusMessage = 'Resuming download...';
+    }
+    notifyListeners();
+
+    if (task.video.streamType == StreamType.hls ||
+        task.video.streamType == StreamType.dash) {
+      unawaited(
+        _downloadAdaptiveStream(task, finalOutputPath: task.finalOutputPath),
+      );
+    } else {
+      unawaited(
+        _downloadDirectFile(
+          task,
+          finalOutputPath: task.finalOutputPath,
+          resumeFromExisting: resumeFromExisting,
+        ),
+      );
+    }
+  }
+
+  Future<void> pauseTask(DownloadTaskItem task) async {
+    if (task.status != TaskStatus.running) return;
+    _pausedTaskIds.add(task.id);
+    task.status = TaskStatus.paused;
+    task.speedBytesPerSec = 0;
+    task.etaSeconds = null;
+    final dioToken = _dioCancelTokens[task.id];
+    if (dioToken != null && !dioToken.isCancelled) {
+      dioToken.cancel('Paused by user');
+    }
+    final ffId = _ffmpegSessionIds[task.id];
+    if (ffId != null) {
+      await FFmpegKit.cancel(ffId);
+    }
+    task.statusMessage = task.bytesDownloaded > 0
+        ? 'Paused at ${task.formattedDownloadedMb} MB'
+        : 'Paused';
+    notifyListeners();
+  }
+
+  Future<void> resumeTask(DownloadTaskItem task) async {
+    if (task.status == TaskStatus.running ||
+        task.status == TaskStatus.converting ||
+        task.status == TaskStatus.completed) {
+      return;
+    }
+    if (task.video.isDrmProtected) {
+      task.status = TaskStatus.failed;
+      task.statusMessage =
+          'Protected (DRM) stream — download unavailable. Use the provider\'s official offline option.';
+      notifyListeners();
+      return;
+    }
+    final isDirect = task.video.streamType == StreamType.direct;
+    final partExists = isDirect && await File(task.outputPath).exists();
+    _startTask(task, resumeFromExisting: partExists);
+  }
+
+  Future<void> retryTask(DownloadTaskItem task) async {
+    if (task.status == TaskStatus.running ||
+        task.status == TaskStatus.converting) {
+      return;
+    }
+    final f = File(task.outputPath);
+    if (await f.exists() && await f.length() == 0) {
+      await f.delete();
+    }
+    final canRangeResume =
+        task.video.streamType == StreamType.direct && await f.exists();
+    _startTask(task, resumeFromExisting: canRangeResume);
   }
 
   Future<void> _downloadDirectFile(
     DownloadTaskItem task, {
     required String finalOutputPath,
+    required bool resumeFromExisting,
   }) async {
     final cancelToken = CancelToken();
     _dioCancelTokens[task.id] = cancelToken;
+
+    final outFile = File(task.outputPath);
+    int existingBytes = 0;
+    if (resumeFromExisting && await outFile.exists()) {
+      existingBytes = await outFile.length();
+    }
 
     final reqHeaders = <String, String>{
       'Accept': '*/*',
       'Accept-Encoding': 'identity',
       ...task.video.headers,
+      if (existingBytes > 0) 'Range': 'bytes=$existingBytes-',
     };
 
-    Future<void> runDio(Map<String, String> headers) async {
-      await _dio.download(
+    Future<Response<ResponseBody>> requestStream(
+      Map<String, String> headers,
+    ) async {
+      return _dio.get<ResponseBody>(
         task.video.url,
-        task.outputPath,
         cancelToken: cancelToken,
         options: Options(
+          responseType: ResponseType.stream,
           headers: headers,
           followRedirects: true,
           maxRedirects: 8,
-          validateStatus: (code) => code != null && code >= 200 && code < 400,
+          validateStatus: (code) =>
+              code != null && ((code >= 200 && code < 400) || code == 416),
         ),
-        onReceiveProgress: (received, total) {
-          task.bytesDownloaded = received;
-          task.totalBytes = total > 0 ? total : 0;
-          if (total > 0) {
-            task.progress = (received / total).clamp(0.0, 1.0);
-            final mb = (received / (1024 * 1024)).toStringAsFixed(1);
-            final totalMb = (total / (1024 * 1024)).toStringAsFixed(1);
-            task.statusMessage = 'Downloading $mb MB / $totalMb MB';
-          } else {
-            final mb = (received / (1024 * 1024)).toStringAsFixed(1);
-            task.statusMessage = 'Downloaded $mb MB';
-          }
-          notifyListeners();
-        },
       );
     }
 
+    IOSink? sink;
     try {
+      Response<ResponseBody> response;
       try {
-        await runDio(reqHeaders);
+        response = await requestStream(reqHeaders);
       } on DioException catch (e) {
         // Retry once without Referer/Origin if CDN rejects hotlink headers with 403
         if (!CancelToken.isCancel(e) && e.response?.statusCode == 403) {
@@ -163,17 +244,146 @@ class DownloadManager extends ChangeNotifier {
             'Accept': '*/*',
             if (reqHeaders['User-Agent'] != null)
               'User-Agent': reqHeaders['User-Agent']!,
+            if (existingBytes > 0) 'Range': 'bytes=$existingBytes-',
           };
-          await runDio(fallbackHeaders);
+          response = await requestStream(fallbackHeaders);
         } else {
           rethrow;
         }
       }
 
-      final f = File(task.outputPath);
-      if (!await f.exists() || await f.length() == 0) {
+      final statusCode = response.statusCode ?? 200;
+      if (statusCode == 416 && existingBytes > 0) {
+        // Already completely downloaded on disk
+        _dioCancelTokens.remove(task.id);
+        await _finalizeOrConvert(task, finalOutputPath);
+        return;
+      }
+
+      final isPartial = statusCode == 206 && existingBytes > 0;
+      int startOffset = isPartial ? existingBytes : 0;
+
+      // Determine total file length from Content-Range or Content-Length
+      int totalBytes = 0;
+      final contentRange = response.headers.value('content-range');
+      if (contentRange != null) {
+        final match = RegExp(r'/(\d+)').firstMatch(contentRange);
+        if (match != null) {
+          totalBytes = int.tryParse(match.group(1)!) ?? 0;
+        }
+      }
+      if (totalBytes <= 0) {
+        final cl = int.tryParse(response.headers.value('content-length') ?? '');
+        if (cl != null && cl > 0) {
+          totalBytes = startOffset + cl;
+        }
+      }
+
+      task.bytesDownloaded = startOffset;
+      task.totalBytes = totalBytes;
+      if (totalBytes > 0) {
+        task.progress = (startOffset / totalBytes).clamp(0.0, 1.0);
+      }
+
+      sink = outFile.openWrite(
+        mode: isPartial ? FileMode.append : FileMode.writeOnly,
+      );
+
+      final stream = response.data?.stream;
+      if (stream == null) {
+        throw StateError('Empty response stream');
+      }
+
+      final stopwatch = Stopwatch()..start();
+      int lastReportedBytes = startOffset;
+      int lastReportedMs = 0;
+      int currentBytes = startOffset;
+
+      final completer = Completer<void>();
+      late final StreamSubscription<List<int>> sub;
+
+      void updateProgress({bool force = false}) {
+        final elapsedMs = stopwatch.elapsedMilliseconds;
+        final deltaMs = elapsedMs - lastReportedMs;
+        if (!force && deltaMs < 250) return;
+
+        if (deltaMs > 0) {
+          final instSpeed =
+              ((currentBytes - lastReportedBytes) * 1000.0) / deltaMs;
+          task.speedBytesPerSec = task.speedBytesPerSec <= 0
+              ? instSpeed
+              : (task.speedBytesPerSec * 0.65 + instSpeed * 0.35);
+          lastReportedBytes = currentBytes;
+          lastReportedMs = elapsedMs;
+        }
+
+        task.bytesDownloaded = currentBytes;
+        if (task.totalBytes > 0) {
+          task.progress = (currentBytes / task.totalBytes).clamp(0.0, 1.0);
+          final remaining = task.totalBytes - currentBytes;
+          task.etaSeconds =
+              (task.speedBytesPerSec > 0 && remaining > 0)
+                  ? (remaining / task.speedBytesPerSec).ceil()
+                  : null;
+          final parts = <String>[
+            '${task.formattedDownloadedMb} / ${task.formattedTotalMb} MB',
+            if (task.speedLabel.isNotEmpty) task.speedLabel,
+            if (task.etaLabel.isNotEmpty) task.etaLabel,
+          ];
+          task.statusMessage = parts.join(' • ');
+        } else {
+          final parts = <String>[
+            '${task.formattedDownloadedMb} MB',
+            if (task.speedLabel.isNotEmpty) task.speedLabel,
+          ];
+          task.statusMessage = parts.join(' • ');
+        }
+        notifyListeners();
+      }
+
+      cancelToken.whenCancel.then((_) async {
+        if (!completer.isCompleted) {
+          await sub.cancel();
+          completer.completeError(
+            DioException.requestCancelled(
+              requestOptions: response.requestOptions,
+              reason: 'Cancelled/paused by user',
+            ),
+          );
+        }
+      });
+
+      sub = stream.listen(
+        (chunk) {
+          if (cancelToken.isCancelled) return;
+          sink?.add(chunk);
+          currentBytes += chunk.length;
+          updateProgress();
+        },
+        onError: (Object err, StackTrace st) {
+          if (!completer.isCompleted) completer.completeError(err, st);
+        },
+        onDone: () {
+          updateProgress(force: true);
+          if (!completer.isCompleted) completer.complete();
+        },
+        cancelOnError: true,
+      );
+
+      await completer.future;
+      await sink.flush();
+      await sink.close();
+      sink = null;
+
+      if (_pausedTaskIds.contains(task.id) || cancelToken.isCancelled) {
+        _dioCancelTokens.remove(task.id);
+        return;
+      }
+
+      if (!await outFile.exists() || await outFile.length() == 0) {
         task.status = TaskStatus.failed;
-        task.statusMessage = 'Downloaded file was empty (link may require login or DRM)';
+        task.statusMessage =
+            'Downloaded file was empty (link may require login or DRM)';
         _dioCancelTokens.remove(task.id);
         notifyListeners();
         return;
@@ -181,7 +391,7 @@ class DownloadManager extends ChangeNotifier {
 
       // Sniff first 256 bytes so we NEVER save a 0.1 MB HTML error page or
       // raw HLS (.m3u8) text playlist as a corrupted .mp4 file.
-      final raf = await f.open();
+      final raf = await outFile.open();
       String headText = '';
       try {
         final len = await raf.length();
@@ -193,10 +403,10 @@ class DownloadManager extends ChangeNotifier {
       final headLower = headText.toLowerCase();
 
       if (headText.startsWith('#EXTM3U')) {
-        // Server sent an HLS playlist without .m3u8 in the URL -> remux via FFmpeg!
-        await f.delete();
+        await outFile.delete();
         _dioCancelTokens.remove(task.id);
-        task.statusMessage = 'Detected HLS playlist, downloading segments via FFmpeg...';
+        task.statusMessage =
+            'Detected HLS playlist, merging segments via FFmpeg...';
         notifyListeners();
         await _downloadAdaptiveStream(task, finalOutputPath: finalOutputPath);
         return;
@@ -207,31 +417,54 @@ class DownloadManager extends ChangeNotifier {
           headLower.startsWith('<head') ||
           headLower.startsWith('<script') ||
           (headText.startsWith('{') && headText.contains('error'))) {
-        await f.delete();
+        await outFile.delete();
         _dioCancelTokens.remove(task.id);
         task.status = TaskStatus.failed;
         task.statusMessage =
-            'Server returned an HTML/login page instead of video data. Play the video briefly and pick the stream URL.';
+            'Server returned an HTML/login page instead of media data. Play the video briefly and pick the stream URL.';
         notifyListeners();
         return;
       }
 
+      task.speedBytesPerSec = 0;
+      task.etaSeconds = null;
       _dioCancelTokens.remove(task.id);
       await _finalizeOrConvert(task, finalOutputPath);
     } on DioException catch (e) {
-      if (CancelToken.isCancel(e)) {
+      await sink?.flush().catchError((_) {});
+      await sink?.close().catchError((_) {});
+      _dioCancelTokens.remove(task.id);
+      task.speedBytesPerSec = 0;
+      task.etaSeconds = null;
+
+      if (_pausedTaskIds.contains(task.id)) {
+        task.status = TaskStatus.paused;
+        task.statusMessage = task.bytesDownloaded > 0
+            ? 'Paused at ${task.formattedDownloadedMb} MB'
+            : 'Paused';
+      } else if (CancelToken.isCancel(e)) {
         task.status = TaskStatus.cancelled;
         task.statusMessage = 'Cancelled';
       } else {
         task.status = TaskStatus.failed;
         task.statusMessage = 'Failed: ${e.message ?? e.type.name}';
       }
-      _dioCancelTokens.remove(task.id);
       notifyListeners();
     } catch (e) {
-      task.status = TaskStatus.failed;
-      task.statusMessage = 'Error: $e';
+      await sink?.flush().catchError((_) {});
+      await sink?.close().catchError((_) {});
       _dioCancelTokens.remove(task.id);
+      task.speedBytesPerSec = 0;
+      task.etaSeconds = null;
+      if (_pausedTaskIds.contains(task.id)) {
+        task.status = TaskStatus.paused;
+        task.statusMessage = task.bytesDownloaded > 0
+            ? 'Paused at ${task.formattedDownloadedMb} MB'
+            : 'Paused';
+      } else {
+        task.status = TaskStatus.failed;
+        task.statusMessage = 'Error: $e';
+      }
       notifyListeners();
     }
   }
@@ -240,7 +473,7 @@ class DownloadManager extends ChangeNotifier {
     DownloadTaskItem task, {
     required String finalOutputPath,
   }) async {
-    task.statusMessage = 'Downloading & remuxing stream...';
+    task.statusMessage = 'Downloading & merging stream...';
     notifyListeners();
 
     // Preflight: fail fast (instead of a corrupt/empty file) when the
@@ -287,6 +520,15 @@ class DownloadManager extends ChangeNotifier {
       (Session completedSession) async {
         final rc = await completedSession.getReturnCode();
         _ffmpegSessionIds.remove(task.id);
+        task.speedBytesPerSec = 0;
+        task.etaSeconds = null;
+
+        if (_pausedTaskIds.contains(task.id)) {
+          task.status = TaskStatus.paused;
+          task.statusMessage = 'Paused (stream restarts on resume)';
+          notifyListeners();
+          return;
+        }
 
         if (ReturnCode.isSuccess(rc)) {
           final out = File(task.outputPath);
@@ -311,14 +553,17 @@ class DownloadManager extends ChangeNotifier {
       },
       null,
       (statistics) {
+        if (_pausedTaskIds.contains(task.id)) return;
         final timeSec = statistics.getTime() / 1000.0;
         final total = task.video.durationSeconds;
+        final sz = statistics.getSize();
+        if (sz > 0) task.bytesDownloaded = sz;
         if (total != null && total > 0) {
           task.progress = (timeSec / total).clamp(0.0, 0.99);
           task.statusMessage =
-              'Downloading ${(task.progress * 100).toStringAsFixed(0)}%';
+              'Merging ${(task.progress * 100).toStringAsFixed(0)}%';
         } else {
-          task.statusMessage = 'Remuxed ${timeSec.toStringAsFixed(0)}s';
+          task.statusMessage = 'Merged ${timeSec.toStringAsFixed(0)}s';
         }
         notifyListeners();
       },
@@ -339,12 +584,14 @@ class DownloadManager extends ChangeNotifier {
     if (target == null) {
       task.status = TaskStatus.completed;
       task.progress = 1.0;
+      task.speedBytesPerSec = 0;
+      task.etaSeconds = null;
       final f = File(task.outputPath);
       if (await f.exists()) {
         task.bytesDownloaded = await f.length();
         task.totalBytes = task.bytesDownloaded;
       }
-      task.statusMessage = 'Saved as original';
+      task.statusMessage = task.isAudio ? 'Saved audio' : 'Saved as original';
       notifyListeners();
       return;
     }
@@ -397,6 +644,7 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> cancelTask(DownloadTaskItem task) async {
+    _pausedTaskIds.remove(task.id);
     final dioToken = _dioCancelTokens[task.id];
     if (dioToken != null && !dioToken.isCancelled) {
       dioToken.cancel('Cancelled by user');
@@ -408,6 +656,8 @@ class DownloadManager extends ChangeNotifier {
     if (task.status == TaskStatus.converting) {
       await _converter.cancelActiveConversion();
     }
+    task.speedBytesPerSec = 0;
+    task.etaSeconds = null;
     task.status = TaskStatus.cancelled;
     task.statusMessage = 'Cancelled';
     notifyListeners();
@@ -424,6 +674,9 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<String?> saveToGallery(DownloadTaskItem task) async {
+    if (task.isAudio) {
+      return 'Audio saved locally at: ${task.outputPath}';
+    }
     if (Platform.isLinux) {
       return 'Saved locally at: ${task.outputPath}';
     }
@@ -442,7 +695,7 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
-  /// Shares the downloaded video via the native Android share sheet (so the
+  /// Shares the downloaded media via the native Android share sheet (so the
   /// user can copy/send it to any app, Drive, or folder) or reveals it inside
   /// the OS file manager on macOS, Windows, and Linux.
   Future<String?> shareOrReveal(DownloadTaskItem task) async {
@@ -453,13 +706,25 @@ class DownloadManager extends ChangeNotifier {
     try {
       if (Platform.isAndroid) {
         final lower = task.outputPath.toLowerCase();
-        final mimeType = lower.endsWith('.webm')
-            ? 'video/webm'
-            : lower.endsWith('.mkv')
-                ? 'video/x-matroska'
-                : lower.endsWith('.mov')
-                    ? 'video/quicktime'
-                    : 'video/mp4';
+        final mimeType = lower.endsWith('.mp3')
+            ? 'audio/mpeg'
+            : lower.endsWith('.m4a')
+                ? 'audio/mp4'
+                : lower.endsWith('.aac')
+                    ? 'audio/aac'
+                    : lower.endsWith('.ogg')
+                        ? 'audio/ogg'
+                        : lower.endsWith('.wav')
+                            ? 'audio/wav'
+                            : lower.endsWith('.flac')
+                                ? 'audio/flac'
+                                : lower.endsWith('.webm')
+                                    ? 'video/webm'
+                                    : lower.endsWith('.mkv')
+                                        ? 'video/x-matroska'
+                                        : lower.endsWith('.mov')
+                                            ? 'video/quicktime'
+                                            : 'video/mp4';
         await _platformChannel.invokeMethod<void>(
           'shareFile',
           {

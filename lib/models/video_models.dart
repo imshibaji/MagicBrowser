@@ -31,7 +31,31 @@ class DetectedVideo {
     DateTime? detectedAt,
   }) : detectedAt = detectedAt ?? DateTime.now();
 
+  bool get isAudio {
+    final m = mimeType.toLowerCase();
+    final u = url.toLowerCase();
+    if (m.startsWith('audio/')) return true;
+    return RegExp(r'\.(mp3|m4a|aac|ogg|wav|flac)(\?.*|#.*)?$').hasMatch(u);
+  }
+
+  String get fileExtensionHint {
+    final u = url.toLowerCase();
+    final m = mimeType.toLowerCase();
+    for (final ext in ['mp3', 'm4a', 'aac', 'ogg', 'wav', 'flac', 'webm', 'mkv', 'mov', 'm4v', 'mp4']) {
+      if (RegExp('\\.$ext(\\?.*|#.*)?\$').hasMatch(u)) return ext;
+    }
+    if (m.contains('mpeg') && m.startsWith('audio/')) return 'mp3';
+    if (m.contains('mp4') && m.startsWith('audio/')) return 'm4a';
+    if (m.contains('aac')) return 'aac';
+    if (m.contains('ogg')) return 'ogg';
+    if (m.contains('wav')) return 'wav';
+    if (m.contains('flac')) return 'flac';
+    if (m.contains('webm')) return 'webm';
+    return isAudio ? 'mp3' : 'mp4';
+  }
+
   String get resolutionLabel {
+    if (isAudio) return 'Audio only';
     if (width != null && height != null && height! > 0) {
       return '${width}x$height (${height}p)';
     }
@@ -83,7 +107,9 @@ class DetectedVideo {
     final base = switch (streamType) {
       StreamType.hls => 'HLS (.m3u8)',
       StreamType.dash => 'DASH (.mpd)',
-      StreamType.direct => mimeType.split('/').last.toUpperCase(),
+      StreamType.direct => isAudio
+          ? fileExtensionHint.toUpperCase()
+          : mimeType.split('/').last.toUpperCase(),
     };
     return isDrmProtected ? '$base • DRM' : base;
   }
@@ -97,6 +123,17 @@ String formatBytesCompact(int bytes) {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
   return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+String formatEtaSeconds(int seconds) {
+  if (seconds <= 0) return '';
+  if (seconds < 60) return '${seconds}s left';
+  final m = seconds ~/ 60;
+  final s = seconds % 60;
+  if (m < 60) return '${m}m ${s}s left';
+  final h = m ~/ 60;
+  final remM = m % 60;
+  return '${h}h ${remM}m left';
 }
 
 class ResolutionPreset {
@@ -200,7 +237,15 @@ class ResolutionPreset {
   ];
 }
 
-enum TaskStatus { queued, running, converting, completed, failed, cancelled }
+enum TaskStatus {
+  queued,
+  running,
+  paused,
+  converting,
+  completed,
+  failed,
+  cancelled,
+}
 
 class DownloadTaskItem {
   final String id;
@@ -208,11 +253,14 @@ class DownloadTaskItem {
   final String customName;
   final ResolutionPreset? targetResolution;
   String outputPath;
+  String finalOutputPath;
   TaskStatus status;
   double progress; // 0.0 to 1.0
   String statusMessage;
   int bytesDownloaded;
   int totalBytes;
+  double speedBytesPerSec;
+  int? etaSeconds;
   bool savedToGallery;
 
   DownloadTaskItem({
@@ -221,16 +269,26 @@ class DownloadTaskItem {
     required this.customName,
     this.targetResolution,
     required this.outputPath,
+    String? finalOutputPath,
     this.status = TaskStatus.queued,
     this.progress = 0.0,
     this.statusMessage = 'Queued...',
     this.bytesDownloaded = 0,
     this.totalBytes = 0,
+    this.speedBytesPerSec = 0,
+    this.etaSeconds,
     this.savedToGallery = false,
-  });
+  }) : finalOutputPath = finalOutputPath ?? outputPath;
+
+  bool get isAudio => video.isAudio;
+
+  bool get canResume =>
+      status == TaskStatus.paused ||
+      status == TaskStatus.failed ||
+      status == TaskStatus.cancelled;
 
   String get displayLabel {
-    final res = targetResolution?.id ?? 'Original';
+    final res = isAudio ? 'Audio' : (targetResolution?.id ?? 'Original');
     return '$customName ($res)';
   }
 
@@ -240,8 +298,16 @@ class DownloadTaskItem {
   String get formattedTotalMb =>
       (totalBytes / (1024 * 1024)).toStringAsFixed(1);
 
+  String get speedLabel {
+    if (speedBytesPerSec <= 0) return '';
+    return '${formatBytesCompact(speedBytesPerSec.round())}/s';
+  }
+
+  String get etaLabel =>
+      (etaSeconds != null && etaSeconds! > 0) ? formatEtaSeconds(etaSeconds!) : '';
+
   String get sizeSummary {
-    if (status == TaskStatus.running) {
+    if (status == TaskStatus.running || status == TaskStatus.paused) {
       if (totalBytes > 0) {
         return '$formattedDownloadedMb / $formattedTotalMb MB';
       }
