@@ -13,6 +13,7 @@ class UpdateInfo {
   final String releasePageUrl;
   final String? assetName;
   final String? assetDownloadUrl;
+  final int assetSizeBytes;
 
   const UpdateInfo({
     required this.latestVersion,
@@ -21,6 +22,7 @@ class UpdateInfo {
     required this.releasePageUrl,
     this.assetName,
     this.assetDownloadUrl,
+    this.assetSizeBytes = 0,
   });
 }
 
@@ -30,13 +32,15 @@ class AutoUpdateService {
 
   final Dio _dio = Dio(
     BaseOptions(
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(minutes: 5),
+      connectTimeout: const Duration(seconds: 20),
+      receiveTimeout: const Duration(minutes: 10),
+      followRedirects: true,
+      maxRedirects: 10,
       headers: const {'Accept': 'application/vnd.github+json'},
     ),
   );
 
-  /// Compares semantic versions like `1.0.9` vs `1.0.8`.
+  /// Compares semantic versions like `1.0.26` vs `1.0.25`.
   static bool isNewerVersion(String current, String remote) {
     final c = current
         .replaceFirst(RegExp(r'^v', caseSensitive: false), '')
@@ -89,18 +93,26 @@ class AutoUpdateService {
             'https://github.com/$repo/releases/latest',
         assetName: matched?['name']?.toString(),
         assetDownloadUrl: matched?['browser_download_url']?.toString(),
+        assetSizeBytes: (matched?['size'] as num?)?.toInt() ?? 0,
       );
     } catch (_) {
       return null;
     }
   }
 
+  /// Strictly selects an installable asset for each OS:
+  /// - Android: `.apk` ONLY (never `.aab`, which is Play Store upload-only).
+  /// - Windows/macOS: `.zip`; Linux: `.tar.gz`.
   Map<String, dynamic>? _pickAssetForCurrentPlatform(
     List<Map<String, dynamic>> assets,
   ) {
     for (final asset in assets) {
       final name = (asset['name']?.toString() ?? '').toLowerCase();
-      if (Platform.isAndroid && name.endsWith('.apk')) return asset;
+      if (Platform.isAndroid &&
+          name.endsWith('.apk') &&
+          !name.endsWith('.aab')) {
+        return asset;
+      }
       if (Platform.isWindows &&
           name.contains('windows') &&
           name.endsWith('.zip')) {
@@ -120,9 +132,11 @@ class AutoUpdateService {
     return null;
   }
 
+  /// Downloads the release asset with up to 3 automatic retries, clean error
+  /// formatting (never leaking giant signed CDN JWT URLs), and size check.
   Future<String?> downloadUpdateAsset(
     UpdateInfo info, {
-    void Function(double progress)? onProgress,
+    void Function(double progress, String statusText)? onProgress,
   }) async {
     final downloadUrl = info.assetDownloadUrl;
     final name = info.assetName;
@@ -130,31 +144,91 @@ class AutoUpdateService {
 
     final dir = await getTemporaryDirectory();
     final targetPath = '${dir.path}/$name';
+    final expectedSize = info.assetSizeBytes;
 
-    await _dio.download(
-      downloadUrl,
-      targetPath,
-      onReceiveProgress: (received, total) {
-        if (total > 0 && onProgress != null) {
-          onProgress((received / total).clamp(0.0, 1.0));
+    for (int attempt = 1; attempt <= 3; attempt++) {
+      try {
+        final partial = File(targetPath);
+        if (await partial.exists()) {
+          await partial.delete();
         }
-      },
-    );
-    return targetPath;
+        onProgress?.call(
+          0,
+          attempt == 1
+              ? 'Downloading $name...'
+              : 'Retrying download ($attempt/3)...',
+        );
+
+        await _dio.download(
+          downloadUrl,
+          targetPath,
+          options: Options(
+            headers: const {
+              'Accept': 'application/octet-stream',
+              'User-Agent': 'MagicBrowser-Updater/1.0',
+            },
+            followRedirects: true,
+            maxRedirects: 10,
+            receiveTimeout: const Duration(minutes: 10),
+          ),
+          onReceiveProgress: (received, total) {
+            final denom = total > 0 ? total : expectedSize;
+            final mb = (received / (1024 * 1024)).toStringAsFixed(1);
+            if (denom > 0) {
+              final totalMb = (denom / (1024 * 1024)).toStringAsFixed(1);
+              final ratio = (received / denom).clamp(0.0, 1.0);
+              onProgress?.call(ratio, 'Downloading $mb / $totalMb MB');
+            } else {
+              onProgress?.call(0, 'Downloading $mb MB...');
+            }
+          },
+        );
+
+        final file = File(targetPath);
+        if (await file.exists()) {
+          final actual = await file.length();
+          final looksComplete = expectedSize > 0
+              ? actual >= (expectedSize * 0.98)
+              : actual > 100 * 1024;
+          if (looksComplete) {
+            return targetPath;
+          }
+        }
+      } catch (e) {
+        if (attempt == 3) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(seconds: attempt * 2));
+      }
+    }
+    return null;
+  }
+
+  static String formatFriendlyError(Object error) {
+    final raw = error.toString();
+    if (raw.contains('Connection closed while receiving data')) {
+      return 'Connection dropped while downloading from GitHub CDN. Please check internet stability and retry.';
+    }
+    if (raw.contains('SocketException') || raw.contains('Failed host lookup')) {
+      return 'Network unavailable. Please check your internet connection.';
+    }
+    return raw.split('uri =').first.trim();
   }
 
   /// Installs the downloaded update asset for the current OS and restarts the app.
-  ///
-  /// - **Android**: Launches native APK installer intent via `FileProvider`.
-  ///   (Android OS displays a one-tap confirmation prompt for security.)
-  /// - **Windows**: Runs a detached PowerShell script to extract, replace & relaunch.
-  /// - **macOS / Linux**: Runs a detached shell script to extract, replace & relaunch.
   Future<String> installAndRestart(String downloadedFilePath) async {
     if (Platform.isAndroid) {
+      if (downloadedFilePath.toLowerCase().endsWith('.aab')) {
+        return 'Error: .aab bundles cannot be installed directly on Android. Please upload an .apk asset in GitHub Releases.';
+      }
       try {
-        await _updaterChannel.invokeMethod('installApk', {
+        final status =
+            await _updaterChannel.invokeMethod<String>('installApk', {
           'path': downloadedFilePath,
         });
+        if (status == 'PERMISSION_REQUIRED') {
+          return 'Please enable "Install unknown apps" for Magic Browser, then tap Update again.';
+        }
         return 'Android installer opened. Tap Install to finish updating.';
       } on PlatformException catch (e) {
         return 'Could not launch APK installer: ${e.message}';

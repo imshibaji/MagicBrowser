@@ -54,34 +54,45 @@ class _HomeShellState extends State<HomeShell> {
         builder: (ctx, setDialogState) {
           return AlertDialog(
             title: Text('Update Available: ${info.tagName}'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Current: ${AppMeta.fullVersion} • Source: ${AppMeta.githubRepo}',
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  info.releaseNotes,
-                  maxLines: 6,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13),
-                ),
-                if (downloading) ...[
-                  const SizedBox(height: 12),
-                  LinearProgressIndicator(value: progress > 0 ? progress : null),
-                  const SizedBox(height: 4),
-                  Text('Downloading ${(progress * 100).toStringAsFixed(0)}%...'),
-                ],
-                if (statusText.isNotEmpty) ...[
-                  const SizedBox(height: 10),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    statusText,
-                    style: const TextStyle(fontSize: 12, color: Colors.green),
+                    'Current: ${AppMeta.fullVersion} • Source: ${AppMeta.githubRepo}',
+                    style: const TextStyle(fontSize: 12.5),
                   ),
+                  const SizedBox(height: 8),
+                  Text(
+                    info.releaseNotes,
+                    maxLines: 6,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  if (downloading) ...[
+                    const SizedBox(height: 12),
+                    LinearProgressIndicator(value: progress > 0 ? progress : null),
+                    const SizedBox(height: 6),
+                  ],
+                  if (statusText.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      statusText,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: statusText.toLowerCase().contains('failed') ||
+                                statusText.toLowerCase().contains('dropped') ||
+                                statusText.toLowerCase().contains('error')
+                            ? Colors.orange
+                            : Colors.green,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
             actions: [
               TextButton(
@@ -98,25 +109,37 @@ class _HomeShellState extends State<HomeShell> {
                             statusText =
                                 'Downloading ${info.assetName ?? ''}...';
                           });
-                          final path = await _updater.downloadUpdateAsset(
-                            info,
-                            onProgress: (p) =>
-                                setDialogState(() => progress = p),
-                          );
-                          if (path == null) {
+                          try {
+                            final path = await _updater.downloadUpdateAsset(
+                              info,
+                              onProgress: (p, msg) => setDialogState(() {
+                                progress = p;
+                                statusText = msg;
+                              }),
+                            );
+                            if (path == null) {
+                              setDialogState(() {
+                                downloading = false;
+                                statusText =
+                                    'Download failed. Please retry or open GitHub Releases.';
+                              });
+                              return;
+                            }
                             setDialogState(() {
                               downloading = false;
-                              statusText = 'Download failed. Please retry.';
+                              statusText = 'Installing & restarting...';
                             });
-                            return;
+                            final msg = await _updater.installAndRestart(path);
+                            if (!ctx.mounted) return;
+                            setDialogState(() => statusText = msg);
+                          } catch (e) {
+                            if (!ctx.mounted) return;
+                            setDialogState(() {
+                              downloading = false;
+                              statusText =
+                                  AutoUpdateService.formatFriendlyError(e);
+                            });
                           }
-                          setDialogState(() {
-                            downloading = false;
-                            statusText = 'Installing & restarting...';
-                          });
-                          final msg = await _updater.installAndRestart(path);
-                          if (!ctx.mounted) return;
-                          setDialogState(() => statusText = msg);
                         },
                   icon: const Icon(Icons.system_update, size: 18),
                   label: const Text('Update & Restart'),

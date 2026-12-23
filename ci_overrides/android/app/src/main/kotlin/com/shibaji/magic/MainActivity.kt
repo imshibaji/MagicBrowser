@@ -4,7 +4,9 @@ import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.net.VpnService
+import android.provider.Settings
 import android.os.Build
 import android.util.Rational
 import androidx.core.content.ContextCompat
@@ -69,6 +71,19 @@ class MainActivity : FlutterActivity() {
                             return@setMethodCallHandler
                         }
                         try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                !packageManager.canRequestPackageInstalls()
+                            ) {
+                                val permIntent = Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName")
+                                ).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(permIntent)
+                                result.success("PERMISSION_REQUIRED")
+                                return@setMethodCallHandler
+                            }
                             val file = File(path)
                             val uri = FileProvider.getUriForFile(
                                 this,
@@ -81,7 +96,7 @@ class MainActivity : FlutterActivity() {
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
                             startActivity(intent)
-                            result.success(true)
+                            result.success("OPENED")
                         } catch (e: Exception) {
                             result.error("INSTALL_ERROR", e.message, null)
                         }

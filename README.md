@@ -108,6 +108,8 @@ Full step-by-step instructions are in [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md)
 
 | Version | Highlights |
 | :--- | :--- |
+| `v1.0.26` | Fixed single-quoted string newline escapes (`\r\n` / `\n`) inside `lib/services/auto_update_service.dart` that caused the macOS/desktop Dart snapshot compile error. |
+| `v1.0.25` | Hardened **in-app Auto-Update**: strictly selects `.apk` (never `.aab`) on Android, adds 3-attempt CDN retry with file-size verification, checks Android `canRequestPackageInstalls()` permission, prevents dialog overflow from long signed URLs, and adds a full troubleshooting roadmap in `DEVELOPER_GUIDE.md`. |
 | `v1.0.24` | Fixed macOS/desktop build error (`_enterVideoPipForActiveTab()` now returns `Future<bool>` and guards native PiP isolation to `AppMeta.isAndroid` so desktop/iOS fall back cleanly to HTML5 PiP). |
 | `v1.0.23` | Upgraded **Android video tracking & downloading** (scans `data-src`, `og:video`, `<a href>` links, merges video metadata, sends `Referer` + `Origin` + page/CDN cookies, adds 403 hotlink fallback & FFmpeg `-reconnect 1`, hooks `onDownloadStartRequest`, re-scans on Download tap) and **dynamic video-dimension PiP** (highlights only the active `<video>` player at its exact clamped aspect ratio inside Android PiP, hiding browser chrome until exit). |
 | `v1.0.22` | Fixed **mobile SafeArea & floating Download button clipping**: moved the floating red Download button inside the `Expanded` browser viewport `Stack` with `SafeArea(minimum: EdgeInsets.all(14))` so it never goes off-screen or overlaps navigation bars, and enabled full horizontal/vertical `SafeArea` on mobile top & bottom bars. |

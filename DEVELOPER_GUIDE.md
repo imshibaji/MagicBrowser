@@ -201,8 +201,30 @@ git push -f origin main
 
 ---
 
+## 5B. In-App Auto-Update Troubleshooting & Manual Roadmap
+
+If an Android update detects a new version and starts downloading but fails at installation:
+
+| Root Cause | Symptom | Permanent Fix |
+| :--- | :--- | :--- |
+| **Wrong asset picked (`.aab` instead of `.apk`)** | Downloads `*-android.aab` and fails to install | `.aab` is strictly for **Google Play Store upload**. In `AutoUpdateService._pickAssetForCurrentPlatform`, match **`.apk` only** (`!name.endsWith('.aab')`). |
+| **GitHub CDN connection drop** | `HttpException: Connection closed while receiving data` | Use `Accept: application/octet-stream`, `followRedirects: true`, `maxRedirects: 10`, automatic **3-attempt retry**, delete partial files before retry, and verify downloaded file size before launching installer. |
+| **Dialog overflow from long signed JWT URL** | `Later` and `Update & Restart` buttons pushed off screen | Wrap `AlertDialog.content` in `SingleChildScrollView`, cap error text to 4 lines, and strip `uri = ...` before displaying errors (`AutoUpdateService.formatFriendlyError`). |
+| **Missing "Install unknown apps" permission** | Installer silently closes on Android 8+ | Check `packageManager.canRequestPackageInstalls()` in `MainActivity.kt` and open `Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES` when false. |
+| **Different signing key (`App not installed`)** | Installer shows conflict error | Always sign GitHub release APKs with the **same release keystore** across versions. Debug-signed APKs cannot overwrite release-signed APKs. |
+
+### Manual Fallback Steps (If an Older Installed Build Fails to Self-Update)
+1. Open the app's GitHub Releases page (`https://github.com/imshibaji/MagicBrowser/releases/latest` or `VideoEditsPro/releases/latest`).
+2. Download the **`.apk`** file (never `.aab`) manually in Chrome/browser.
+3. Tap the downloaded `.apk` → allow **Install unknown apps** if prompted → tap **Update / Install**.
+4. If Android shows **App not installed** due to signing mismatch (debug vs. release build), uninstall the old copy once and install the new signed `.apk`.
+
+---
+
 ## 6. Version Updates & Release History
 
+- **`v1.0.26` (2026-12-23)**: Fixed single-quoted string literal newline escapes (`\r\n` and `\n`) in `lib/services/auto_update_service.dart` (lines 245–313) for Windows PowerShell and macOS/Linux shell update scripts.
+- **`v1.0.25` (2026-12-23)**: Hardened `AutoUpdateService` (strict `.apk`-only Android asset match, 3-attempt retry on GitHub CDN drops, `Accept: application/octet-stream`, partial-file cleanup, size verification, friendly error formatter stripping raw JWT URLs), added `canRequestPackageInstalls()` permission prompt in `MainActivity.kt`, wrapped update `AlertDialog` in `SingleChildScrollView` in `HomeShell`, and added Section **5B. In-App Auto-Update Troubleshooting & Manual Roadmap** to `DEVELOPER_GUIDE.md`.
 - **`v1.0.24` (2026-12-23)**: Fixed Dart compile error at `lib/screens/browser_screen.dart:344` by changing `_enterVideoPipForActiveTab()` return type from `Future<void>` to `Future<bool>` and adding `if (!AppMeta.isAndroid) return false;` guard so macOS/Windows/Linux/iOS safely use `BackgroundMediaJs.triggerVideoPipScript`.
 - **`v1.0.23` (2026-12-23)**: Fixed Android video tracking/download failures: upgraded `video_sniffer_js.dart` (`data-src`/`data-video`, `og:video`, `<a href>`, `window.__vidBrowserScanNow()`, metadata re-reporting when dimensions arrive), merged metadata & collected both page + CDN cookies + `Origin` in `_registerDetectedVideo`, hooked `onDownloadStartRequest`, added 403 hotlink retry & empty-file check in `DownloadManager`, and added FFmpeg `-reconnect 1 -reconnect_streamed 1 -movflags +faststart`. Added **dimension-matched Android PiP**: `window.__vidBrowserEnterVideoPip()`/`ExitVideoPip()` isolates the active `<video>` fullscreen, `PipService` passes exact `width`/`height`, and `MainActivity.kt` clamps `Rational(w, h)` to `[0.42, 2.39]` and fires `onPipModeChanged` to hide/restore browser chrome.
 - **`v1.0.22` (2026-12-23)**: Fixed mobile browser layout overflow/clipping by moving the floating circular red Download button out of `Scaffold.floatingActionButton` into the `Expanded` viewport `Stack` wrapped in `SafeArea(top: false, left: false, bottom: isDesktop, minimum: EdgeInsets.all(14))` (always inside safe edges and cleanly above the mobile bottom navigation bar). Added explicit `left`/`right`/`top`/`bottom` `SafeArea` insets to `_buildMobileTopBar` and `_buildMobileBottomBar`.
