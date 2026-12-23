@@ -154,6 +154,46 @@ class VideoConverterService {
     return result;
   }
 
+
+  /// Extracts a single JPEG thumbnail frame from a local video file.
+  /// Tries at 1s first (better frame), falling back to 0s for very short clips.
+  Future<String?> extractThumbnail(
+    String videoPath, {
+    String? explicitOutputPath,
+  }) async {
+    try {
+      final file = File(videoPath);
+      if (!await file.exists()) return null;
+      final outPath = explicitOutputPath ??
+          '${file.parent.path}/.thumb_${file.uri.pathSegments.last.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')}.jpg';
+
+      final cmd1s =
+          '-ss 00:00:01 -i "$videoPath" -frames:v 1 -vf "scale=320:-2" -q:v 5 -y "$outPath"';
+      var session = await FFmpegKit.execute(cmd1s);
+      var rc = await session.getReturnCode();
+      var outFile = File(outPath);
+      if (ReturnCode.isSuccess(rc) &&
+          await outFile.exists() &&
+          await outFile.length() > 512) {
+        return outPath;
+      }
+
+      final cmd0s =
+          '-ss 00:00:00 -i "$videoPath" -frames:v 1 -vf "scale=320:-2" -q:v 5 -y "$outPath"';
+      session = await FFmpegKit.execute(cmd0s);
+      rc = await session.getReturnCode();
+      outFile = File(outPath);
+      if (ReturnCode.isSuccess(rc) &&
+          await outFile.exists() &&
+          await outFile.length() > 512) {
+        return outPath;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> cancelActiveConversion() async {
     if (_activeSessionId != null) {
       await FFmpegKit.cancel(_activeSessionId!);

@@ -20,7 +20,18 @@ extension DownloadAdaptiveMergeExt on DownloadManager {
         ? '${dir.path}/.tmp_merge_${safeName}_$id.mp4'
         : finalOutputPath;
 
-    final primary = nonDrm.isNotEmpty ? nonDrm.first : clips.first;
+    final primaryBase = nonDrm.isNotEmpty ? nonDrm.first : clips.first;
+    final sumDurationSec = nonDrm.fold<double>(
+      0,
+      (sum, c) => sum + ((c.durationSeconds ?? 0) > 0 ? c.durationSeconds! : 0),
+    );
+    final firstPoster = nonDrm
+        .map((c) => c.posterUrl?.trim() ?? '')
+        .firstWhere((p) => p.isNotEmpty, orElse: () => '');
+    final primary = primaryBase.copyWith(
+      durationSeconds: sumDurationSec > 0 ? sumDurationSec : primaryBase.durationSeconds,
+      posterUrl: firstPoster.isNotEmpty ? firstPoster : primaryBase.posterUrl,
+    );
     final task = DownloadTaskItem(
       id: id,
       video: primary,
@@ -162,6 +173,19 @@ extension DownloadAdaptiveMergeExt on DownloadManager {
       }
 
       _cancelTokens.remove(task.id);
+      // Read exact total merged duration & dimensions from the merged file
+      try {
+        final mergedInfo = await _converter.inspectVideo(task.outputPath);
+        if (mergedInfo != null) {
+          task.video = task.video.copyWith(
+            durationSeconds: mergedInfo.durationSeconds > 0
+                ? mergedInfo.durationSeconds
+                : task.video.durationSeconds,
+            width: mergedInfo.width > 0 ? mergedInfo.width : task.video.width,
+            height: mergedInfo.height > 0 ? mergedInfo.height : task.video.height,
+          );
+        }
+      } catch (_) {}
       await _finalizeOrConvert(task, finalOutputPath);
     } catch (e) {
       _cancelTokens.remove(task.id);
@@ -313,6 +337,27 @@ extension DownloadAdaptiveMergeExt on DownloadManager {
         task.bytesDownloaded = await f.length();
         task.totalBytes = task.bytesDownloaded;
       }
+      if (!task.isAudio) {
+        try {
+          if ((task.video.durationSeconds ?? 0) <= 0 ||
+              (task.video.width ?? 0) <= 0) {
+            final probed = await _converter.inspectVideo(task.outputPath);
+            if (probed != null) {
+              task.video = task.video.copyWith(
+                durationSeconds: probed.durationSeconds > 0
+                    ? probed.durationSeconds
+                    : task.video.durationSeconds,
+                width: probed.width > 0 ? probed.width : task.video.width,
+                height: probed.height > 0 ? probed.height : task.video.height,
+              );
+            }
+          }
+          if (task.thumbnailPath == null || task.thumbnailPath!.isEmpty) {
+            final thumb = await _converter.extractThumbnail(task.outputPath);
+            if (thumb != null) task.thumbnailPath = thumb;
+          }
+        } catch (_) {}
+      }
       task.statusMessage = task.isAudio
           ? 'Saved in Downloads/Audio'
           : 'Saved in Downloads/${task.categoryFolder}';
@@ -358,6 +403,22 @@ extension DownloadAdaptiveMergeExt on DownloadManager {
       if (await outFile.exists()) {
         task.bytesDownloaded = await outFile.length();
         task.totalBytes = task.bytesDownloaded;
+      }
+      if (!task.isAudio) {
+        try {
+          final probed = await _converter.inspectVideo(task.outputPath);
+          if (probed != null) {
+            task.video = task.video.copyWith(
+              durationSeconds: probed.durationSeconds > 0
+                  ? probed.durationSeconds
+                  : task.video.durationSeconds,
+              width: probed.width > 0 ? probed.width : task.video.width,
+              height: probed.height > 0 ? probed.height : task.video.height,
+            );
+          }
+          final thumb = await _converter.extractThumbnail(task.outputPath);
+          if (thumb != null) task.thumbnailPath = thumb;
+        } catch (_) {}
       }
       task.statusMessage = 'Ready (${target.id} MP4)';
     } else if (result.cancelled) {

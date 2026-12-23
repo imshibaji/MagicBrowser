@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -238,30 +240,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                     color: Theme.of(context)
                                         .colorScheme
                                         .surfaceContainerHighest,
-                                    child: (task.video.posterUrl != null &&
-                                            task.video.posterUrl!.isNotEmpty)
-                                        ? Image.network(
-                                            task.video.posterUrl!,
-                                            fit: BoxFit.cover,
-                                            errorBuilder: (_, __, ___) => Icon(
-                                              task.isAudio
-                                                  ? Icons.audiotrack_rounded
-                                                  : Icons.movie_outlined,
-                                              size: 22,
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .primary,
-                                            ),
-                                          )
-                                        : Icon(
-                                            task.isAudio
-                                                ? Icons.audiotrack_rounded
-                                                : Icons.movie_outlined,
-                                            size: 22,
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .primary,
-                                          ),
+                                    child: _buildTaskThumbnail(context, task),
                                   ),
                                   if ((task.video.durationSeconds ?? 0) > 0)
                                     Positioned(
@@ -516,5 +495,33 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         },
       ),
     );
+  }
+
+  Widget _buildTaskThumbnail(BuildContext context, DownloadTaskItem task) {
+    final fallback = Icon(
+      task.isAudio ? Icons.audiotrack_rounded : Icons.movie_outlined,
+      size: 22,
+      color: Theme.of(context).colorScheme.primary,
+    );
+    final localThumb = task.thumbnailPath;
+    if (localThumb != null && localThumb.isNotEmpty) {
+      final f = File(localThumb);
+      if (f.existsSync()) {
+        return Image.file(
+          f,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => fallback,
+        );
+      }
+    }
+    final poster = task.video.posterUrl;
+    if (poster != null && poster.isNotEmpty && poster.startsWith('http')) {
+      return Image.network(
+        poster,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => fallback,
+      );
+    }
+    return fallback;
   }
 }

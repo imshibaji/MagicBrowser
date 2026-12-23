@@ -31,18 +31,27 @@ class DetectedVideo {
     DateTime? detectedAt,
   }) : detectedAt = detectedAt ?? DateTime.now();
 
-  DetectedVideo copyWith({String? url, Map<String, String>? headers}) {
+  DetectedVideo copyWith({
+    String? url,
+    String? title,
+    int? width,
+    int? height,
+    double? durationSeconds,
+    String? posterUrl,
+    String? contentLength,
+    Map<String, String>? headers,
+  }) {
     return DetectedVideo(
       url: url ?? this.url,
-      title: title,
+      title: title ?? this.title,
       pageUrl: pageUrl,
       streamType: streamType,
       mimeType: mimeType,
-      width: width,
-      height: height,
-      durationSeconds: durationSeconds,
-      posterUrl: posterUrl,
-      contentLength: contentLength,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      durationSeconds: durationSeconds ?? this.durationSeconds,
+      posterUrl: posterUrl ?? this.posterUrl,
+      contentLength: contentLength ?? this.contentLength,
       headers: headers ?? this.headers,
       isDrmProtected: isDrmProtected,
       detectedAt: detectedAt,
@@ -357,6 +366,7 @@ class DownloadTaskItem {
   int? etaSeconds;
   int activeConnections;
   bool savedToGallery;
+  String? thumbnailPath;
 
   DownloadTaskItem({
     required this.id,
@@ -374,6 +384,7 @@ class DownloadTaskItem {
     this.etaSeconds,
     this.activeConnections = 1,
     this.savedToGallery = false,
+    this.thumbnailPath,
   }) : finalOutputPath = finalOutputPath ?? outputPath;
 
   bool get isAudio => video.isAudio;
@@ -446,6 +457,7 @@ class DownloadTaskItem {
         'bytesDownloaded': bytesDownloaded,
         'totalBytes': totalBytes,
         'savedToGallery': savedToGallery,
+        'thumbnailPath': thumbnailPath,
       };
 
   factory DownloadTaskItem.fromJson(Map<String, dynamic> json) {
@@ -483,6 +495,7 @@ class DownloadTaskItem {
       bytesDownloaded: (json['bytesDownloaded'] as num?)?.toInt() ?? 0,
       totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,
       savedToGallery: json['savedToGallery'] as bool? ?? false,
+      thumbnailPath: json['thumbnailPath'] as String?,
     );
   }
 }

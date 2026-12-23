@@ -27,7 +27,7 @@ class BackgroundDownloadService {
     final now = DateTime.now();
     if (!force &&
         _isRunning &&
-        now.difference(_lastUpdateAt).inMilliseconds < 400) {
+        now.difference(_lastUpdateAt).inMilliseconds < 650) {
       return;
     }
     _lastUpdateAt = now;

@@ -91,9 +91,11 @@ extension _BrowserDownloadsSheetExt on _BrowserScreenState {
                       0,
                       (sum, c) => sum + (c.durationSeconds ?? 0),
                     );
+                    final knownDurCount =
+                        clips.where((c) => (c.durationSeconds ?? 0) > 0).length;
                     final durText = totalSec > 0
-                        ? ' • ${DetectedVideo(url: '', title: '', pageUrl: '', streamType: StreamType.direct, durationSeconds: totalSec).durationLabel}'
-                        : '';
+                        ? ' • Total ${DetectedVideo(url: '', title: '', pageUrl: '', streamType: StreamType.direct, durationSeconds: totalSec).durationLabel}${knownDurCount < clips.length ? '+' : ''}'
+                        : ' • Auto-merge total length';
                     final groupLabel = clips.first.title;
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 8),
@@ -228,20 +230,9 @@ extension _BrowserDownloadsSheetExt on _BrowserScreenState {
                                                   color: cs
                                                       .surfaceContainerHighest,
                                                   child: hasPoster
-                                                      ? Image.network(
-                                                          v.posterUrl!,
-                                                          fit: BoxFit.cover,
-                                                          errorBuilder: (_, __,
-                                                                  ___) =>
-                                                              Icon(
-                                                            v.isAudio
-                                                                ? Icons
-                                                                    .audiotrack_rounded
-                                                                : Icons
-                                                                    .movie_outlined,
-                                                            size: 30,
-                                                            color: cs.primary,
-                                                          ),
+                                                      ? _buildDetectedPoster(
+                                                          v,
+                                                          cs,
                                                         )
                                                       : Icon(
                                                           v.isAudio
@@ -430,4 +421,36 @@ extension _BrowserDownloadsSheetExt on _BrowserScreenState {
     );
   }
 
+
+  Widget _buildDetectedPoster(DetectedVideo v, ColorScheme cs) {
+    final fallback = Icon(
+      v.isAudio ? Icons.audiotrack_rounded : Icons.movie_outlined,
+      size: 30,
+      color: cs.primary,
+    );
+    final raw = v.posterUrl?.trim() ?? '';
+    if (raw.startsWith('data:image/')) {
+      try {
+        final commaIdx = raw.indexOf(',');
+        if (commaIdx > 0) {
+          final bytes = base64Decode(raw.substring(commaIdx + 1));
+          return Image.memory(
+            bytes,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => fallback,
+          );
+        }
+      } catch (_) {}
+      return fallback;
+    }
+    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+      return Image.network(
+        raw,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => fallback,
+      );
+    }
+    return fallback;
+  }
 }

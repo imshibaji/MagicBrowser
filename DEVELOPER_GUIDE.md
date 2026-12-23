@@ -662,3 +662,6 @@ GitHub no longer accepts account passwords over HTTPS. Choose either option:
 - Added `window.__vbGetLastTouchTarget()` in `context_menu_js.dart` and updated `onLongPressHitTestResult` to strictly separate `href` (link) from `src` (image/thumbnail) and skip `UNKNOWN_TYPE` / `EDIT_TEXT_TYPE` so native text selection works smoothly.
 - Separated **Open image in new tab** and **Copy image address** into dedicated context menu items in `browser_menus.dart`.
 - Moved `_showShieldsPanel()` to `browser_sheets.dart` so all Dart files remain well under 600 lines.
+
+### v1.0.50+51
+- Fixed macOS WKWebView & cross-platform right-click **Open link in new tab** / **Open link in private tab** / **Open link in new window** / **Open image in new tab** menu by normalizing Text/SVG nodes via `parentElement`, capturing `contextmenu` & `mousedown` on `window`, and enabling `forMainFrameOnly: false` with an `onLoadStop` injection fallback.

@@ -28,7 +28,7 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       mediaPlaybackRequiresUserGesture: false,
       allowsInlineMediaPlayback: true,
       allowsPictureInPictureMediaPlayback: true,
-      useHybridComposition: AppMeta.isAndroid,
+      useHybridComposition: false,
       incognito: isIncognito,
       cacheEnabled: !isIncognito,
       clearCache: isIncognito,
@@ -43,7 +43,7 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       preferredContentMode: _desktopMode
           ? UserPreferredContentMode.DESKTOP
           : UserPreferredContentMode.MOBILE,
-      useShouldInterceptRequest: AppMeta.isAndroid,
+      useShouldInterceptRequest: false,
       javaScriptCanOpenWindowsAutomatically: !settings.blockPopups,
       supportMultipleWindows: true,
       isInspectable: true,

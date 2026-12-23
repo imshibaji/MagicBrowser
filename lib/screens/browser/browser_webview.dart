@@ -2,6 +2,13 @@ part of '../browser_screen.dart';
 
 extension _BrowserWebViewExt on _BrowserScreenState {
   Widget _buildTabContent(BrowserTabModel t, bool isDesktop) {
+    // On mobile, avoid holding heavy native WebView surfaces for idle background tabs.
+    if (!isDesktop && t != _activeTab && !t.isNewTab && !t.isVideoPlaying) {
+      return ColoredBox(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: const SizedBox.expand(),
+      );
+    }
     if (t.isNewTab) {
       return NewTabPage(
         isIncognito: t.isIncognito,
@@ -43,6 +50,7 @@ extension _BrowserWebViewExt on _BrowserScreenState {
         UserScript(
           source: kContextMenuUserScript,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          forMainFrameOnly: false,
         ),
       ]),
       initialSettings: _buildWebViewSettings(
@@ -229,6 +237,11 @@ extension _BrowserWebViewExt on _BrowserScreenState {
             source: BackgroundMediaJs.toggleNightModeScript,
           );
         }
+        try {
+          await controller.evaluateJavascript(
+            source: kContextMenuUserScript,
+          );
+        } catch (_) {}
         if (widget.settings.adBlockEnabled) {
           final removed = await controller.evaluateJavascript(
             source: AdBlockerService.cosmeticCleanupJs,
@@ -298,7 +311,18 @@ extension _BrowserWebViewExt on _BrowserScreenState {
       },
       onProgressChanged: (_, progress) {
         if (!mounted) return;
-        _rebuild(() => t.progress = progress / 100);
+        final next = progress / 100;
+        if (progress >= 100 || (next - t.progress).abs() >= 0.05) {
+          _rebuild(() => t.progress = next);
+        }
+      },
+      onRenderProcessGone: (controller, detail) async {
+        if (!mounted) return;
+        try {
+          if (t.url.startsWith('http')) {
+            await controller.reload();
+          }
+        } catch (_) {}
       },
       onEnterFullscreen: (controller) async {
         if (!Platform.isAndroid && !Platform.isIOS) return;

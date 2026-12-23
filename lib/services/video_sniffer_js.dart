@@ -79,10 +79,14 @@ const String kVideoSnifferUserScript = r'''
 
     const prev = reportedMeta.get(resolved);
     const hasNewSize = payload.width && payload.height && (!prev || !prev.width || !prev.height);
-    if (prev && !hasNewSize) return;
+    const hasNewDur = payload.duration && isFinite(payload.duration) && payload.duration > 0 && (!prev || !prev.duration);
+    const hasNewPoster = payload.poster && (!prev || !prev.poster);
+    if (prev && !hasNewSize && !hasNewDur && !hasNewPoster) return;
     reportedMeta.set(resolved, {
       width: payload.width || (prev && prev.width) || 0,
       height: payload.height || (prev && prev.height) || 0,
+      duration: payload.duration || (prev && prev.duration) || 0,
+      poster: payload.poster || (prev && prev.poster) || null,
     });
 
     try {
@@ -95,13 +99,39 @@ const String kVideoSnifferUserScript = r'''
   function getFallbackPoster() {
     try {
       const m = document.querySelector(
-        'meta[property="og:image"], meta[property="og:image:secure_url"], meta[name="twitter:image"]'
+        'meta[property="og:image"], meta[property="og:image:secure_url"], meta[name="twitter:image"], meta[name="twitter:image:src"], link[rel="image_src"]'
       );
-      const val = m && m.getAttribute('content');
+      const val = m && (m.getAttribute('content') || m.getAttribute('href'));
       return val ? resolveUrl(val) : null;
     } catch (e) {
       return null;
     }
+  }
+
+  function captureVideoPoster(video) {
+    try {
+      if (video.poster) return resolveUrl(video.poster);
+      if (video.parentElement) {
+        const img = video.parentElement.querySelector('img[src]');
+        if (img && img.src && img.src.startsWith('http')) return resolveUrl(img.src);
+      }
+      if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+        const canvas = document.createElement('canvas');
+        const tw = Math.min(240, video.videoWidth);
+        const th = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * tw));
+        canvas.width = tw;
+        canvas.height = th;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(video, 0, 0, tw, th);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+          if (dataUrl && dataUrl.length < 60000) return dataUrl;
+        }
+      }
+    } catch (e) {
+      // Cross-origin tainted canvas — fall back safely to page metadata.
+    }
+    return getFallbackPoster();
   }
 
   function scanVideoElement(video) {
@@ -111,7 +141,7 @@ const String kVideoSnifferUserScript = r'''
       const w = video.videoWidth || null;
       const h = video.videoHeight || null;
       const dur = isFinite(video.duration) ? video.duration : null;
-      const poster = video.poster ? resolveUrl(video.poster) : getFallbackPoster();
+      const poster = captureVideoPoster(video);
 
       const candidates = [
         video.currentSrc,
@@ -174,7 +204,10 @@ const String kVideoSnifferUserScript = r'''
         }
       });
 
-      doc.querySelectorAll('a[href]').forEach((a) => {
+      const allLinks = doc.querySelectorAll('a[href]');
+      const linkLimit = Math.min(allLinks.length, 400);
+      for (let li = 0; li < linkLimit; li++) {
+        const a = allLinks[li];
         const href = resolveUrl(a.getAttribute('href'));
         if (isValidUrl(href) && videoExtRegex.test(href)) {
           reportVideo({
@@ -185,7 +218,7 @@ const String kVideoSnifferUserScript = r'''
             mimeType: guessMimeType(href, '', 'video/mp4'),
           });
         }
-      });
+      }
     } catch (e) {}
   }
 
@@ -388,7 +421,7 @@ const String kVideoSnifferUserScript = r'''
     __vbScanTimer = setTimeout(() => {
       __vbScanTimer = null;
       scanDocument(document);
-    }, 250);
+    }, 850);
   });
   if (document.documentElement) {
     observer.observe(document.documentElement, { childList: true, subtree: true });

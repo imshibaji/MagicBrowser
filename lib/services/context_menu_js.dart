@@ -1,10 +1,11 @@
-/// Smart hybrid context menu & touch target resolver for Magic Browser:
-/// - Tracks the exact parent `<a href>` and media `src` separately so tapping
-///   "Open link in new tab" on a linked thumbnail/icon ALWAYS opens the link
-///   URL (`href`), never the thumbnail image (`src`).
-/// - Exposes `window.__vbGetLastTouchTarget()` for mobile `onLongPressHitTestResult`.
-/// - Keeps native browser right-click menus & exact text selection intact
-///   whenever text is selected or on plain text/inputs/blank page.
+/// Cross-platform (macOS, Windows, Linux, Android, iOS) smart context menu
+/// & touch/pointer resolver for Magic Browser:
+/// - Normalizes Text/SVG nodes via `parentElement` so `closest('a[href]')`
+///   works reliably on macOS WKWebView, Windows WebView2, Linux WebKitGTK,
+///   Android Chromium, and iOS WebKit.
+/// - Strictly separates anchor `href` from image/video `src`.
+/// - Keeps native browser Copy/Cut/Paste/Select All/Inspect when text is
+///   selected or on inputs/blank page.
 const String kContextMenuUserScript = r'''
 (function() {
   if (window.__vbContextMenuInstalled) return;
@@ -20,12 +21,19 @@ const String kContextMenuUserScript = r'''
   }
   window.__vbResolveUrl = resolveUrl;
 
-  function extractTargetInfo(target, x, y) {
-    if (!target) return null;
-    const tag = (target.tagName || '').toUpperCase();
-    const link = target.closest && target.closest('a[href]');
-    const img = tag === 'IMG' ? target : (target.closest && target.closest('img'));
-    const video = tag === 'VIDEO' ? target : (target.closest && target.closest('video'));
+  function normalizeElement(node) {
+    if (!node) return null;
+    if (node.nodeType === 1) return node;
+    return node.parentElement || null;
+  }
+
+  function extractTargetInfo(rawTarget, x, y) {
+    const el = normalizeElement(rawTarget);
+    if (!el) return null;
+    const tag = (el.tagName || '').toUpperCase();
+    const link = el.closest ? el.closest('a[href]') : null;
+    const img = tag === 'IMG' ? el : (el.closest ? el.closest('img') : null);
+    const video = tag === 'VIDEO' ? el : (el.closest ? el.closest('video') : null);
 
     const rawHref = link ? (link.getAttribute('href') || '') : '';
     const href = (rawHref && !rawHref.trim().toLowerCase().startsWith('javascript:'))
@@ -55,8 +63,8 @@ const String kContextMenuUserScript = r'''
   }
 
   window.__vbLastTouchInfo = null;
-  ['touchstart', 'pointerdown'].forEach(function(evtName) {
-    document.addEventListener(evtName, function(e) {
+  ['touchstart', 'pointerdown', 'mousedown'].forEach(function(evtName) {
+    window.addEventListener(evtName, function(e) {
       try {
         const pt = (e.touches && e.touches[0]) ? e.touches[0] : e;
         window.__vbLastTouchInfo = extractTargetInfo(e.target, pt.clientX, pt.clientY);
@@ -68,19 +76,18 @@ const String kContextMenuUserScript = r'''
     return window.__vbLastTouchInfo || null;
   };
 
-  document.addEventListener('contextmenu', function(e) {
+  window.addEventListener('contextmenu', function(e) {
     try {
       const sel = window.getSelection ? window.getSelection().toString().trim() : '';
-      // If user has text selected, ALWAYS keep native browser Copy/Search menu
+      // Keep native Copy/Search menu when text is selected
       if (sel.length > 0) return;
 
-      const target = e.target;
-      if (!target) return;
-      const tag = (target.tagName || '').toUpperCase();
-      // Keep native menu on inputs / textareas / contenteditable
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable) return;
+      const el = normalizeElement(e.target);
+      if (!el) return;
+      const tag = (el.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable) return;
 
-      const info = extractTargetInfo(target, e.clientX, e.clientY);
+      const info = extractTargetInfo(el, e.clientX, e.clientY) || window.__vbLastTouchInfo;
       if (!info || (!info.href && !info.src)) return;
 
       const now = Date.now();

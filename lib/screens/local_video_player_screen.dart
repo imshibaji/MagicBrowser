@@ -28,7 +28,8 @@ class LocalVideoPlayerScreen extends StatefulWidget {
   State<LocalVideoPlayerScreen> createState() => _LocalVideoPlayerScreenState();
 }
 
-class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
+class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
+    with WidgetsBindingObserver {
   HttpServer? _server;
   String? _playerUrl;
   String? _error;
@@ -38,6 +39,9 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
   double _positionSeconds = 0;
   double _durationSeconds = 0;
   bool _isLandscape = false;
+  bool _isRotating = false;
+  bool _isDisposed = false;
+  int _webViewGeneration = 0;
 
   String _mimeForPath(String path) {
     final lower = path.toLowerCase();
@@ -47,18 +51,54 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
     return 'video/mp4';
   }
 
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startLocalServer();
+  }
+
+  @override
+  void didChangeMetrics() {
+    super.didChangeMetrics();
+    if (_isDisposed || !mounted) return;
+    // Track actual device orientation safely without fighting WebView fullscreen.
+    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
+    if (view == null) return;
+    final sz = view.physicalSize;
+    final nowLandscape = sz.width > sz.height;
+    if (nowLandscape != _isLandscape) {
+      _isLandscape = nowLandscape;
+      if (mounted) setState(() {});
+    }
+  }
+
   Future<void> _applyOrientation({required bool landscape}) async {
+    if (_isDisposed || _isRotating) return;
+    _isRotating = true;
     _isLandscape = landscape;
-    if (!Platform.isAndroid && !Platform.isIOS) return;
-    if (landscape) {
-      await SystemChrome.setPreferredOrientations([
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
-    } else {
-      await SystemChrome.setPreferredOrientations([
-        DeviceOrientation.portraitUp,
-      ]);
+    try {
+      if (Platform.isAndroid || Platform.isIOS) {
+        if (landscape) {
+          await SystemChrome.setEnabledSystemUIMode(
+            SystemUiMode.immersiveSticky,
+          );
+          await SystemChrome.setPreferredOrientations([
+            DeviceOrientation.landscapeLeft,
+            DeviceOrientation.landscapeRight,
+          ]);
+        } else {
+          await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+          await SystemChrome.setPreferredOrientations([
+            DeviceOrientation.portraitUp,
+          ]);
+        }
+      }
+    } catch (_) {
+      // Ignore transient platform orientation failures.
+    } finally {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      _isRotating = false;
     }
     if (mounted) setState(() {});
   }
@@ -69,7 +109,10 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
 
   Future<void> _restoreOrientations() async {
     if (!Platform.isAndroid && !Platform.isIOS) return;
-    await SystemChrome.setPreferredOrientations([]);
+    try {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      await SystemChrome.setPreferredOrientations([]);
+    } catch (_) {}
   }
 
   Future<void> _autoRotateForVideo() async {
@@ -93,7 +136,6 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
         }
       }
     } catch (_) {}
-    // Fallback to detected video metadata if available
     final vw = (widget.task.video.width ?? 0).toDouble();
     final vh = (widget.task.video.height ?? 0).toDouble();
     if (vw > 0 && vh > 0) {
@@ -101,17 +143,11 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
     }
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _startLocalServer();
-  }
-
   Future<void> _startLocalServer() async {
     try {
       final file = File(widget.task.outputPath);
       if (!await file.exists()) {
-        setState(() => _error = 'Video file not found on device.');
+        if (mounted) setState(() => _error = 'Video file not found on device.');
         return;
       }
 
@@ -120,61 +156,55 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       _server = server;
 
-      server.listen((HttpRequest request) async {
-        try {
-          if (request.uri.path == '/video') {
-            final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
-            request.response.headers.set(HttpHeaders.contentTypeHeader, mime);
-            request.response.headers
-                .set(HttpHeaders.acceptRangesHeader, 'bytes');
+      server.listen(
+        (HttpRequest request) async {
+          try {
+            if (request.uri.path == '/video') {
+              final rangeHeader =
+                  request.headers.value(HttpHeaders.rangeHeader);
+              request.response.headers.set(HttpHeaders.contentTypeHeader, mime);
+              request.response.headers
+                  .set(HttpHeaders.acceptRangesHeader, 'bytes');
+              request.response.headers
+                  .set(HttpHeaders.cacheControlHeader, 'no-store');
 
-            if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
-              final parts = rangeHeader.substring(6).split('-');
-              final start = int.tryParse(parts[0]) ?? 0;
-              final end = (parts.length > 1 && parts[1].isNotEmpty)
-                  ? (int.tryParse(parts[1]) ?? fileLength - 1)
-                  : fileLength - 1;
-              final safeEnd = end.clamp(start, fileLength - 1);
-              final chunkLen = (safeEnd - start) + 1;
+              if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+                final parts = rangeHeader.substring(6).split('-');
+                final start = (int.tryParse(parts[0]) ?? 0)
+                    .clamp(0, fileLength > 0 ? fileLength - 1 : 0);
+                final end = (parts.length > 1 && parts[1].isNotEmpty)
+                    ? (int.tryParse(parts[1]) ?? fileLength - 1)
+                    : fileLength - 1;
+                final safeEnd = end.clamp(start, fileLength - 1);
+                final chunkLen = (safeEnd - start) + 1;
 
-              request.response.statusCode = HttpStatus.partialContent;
-              request.response.headers.set(
-                HttpHeaders.contentRangeHeader,
-                'bytes $start-$safeEnd/$fileLength',
-              );
-              request.response.headers.contentLength = chunkLen;
-              await request.response.addStream(file.openRead(start, safeEnd + 1));
+                request.response.statusCode = HttpStatus.partialContent;
+                request.response.headers.set(
+                  HttpHeaders.contentRangeHeader,
+                  'bytes $start-$safeEnd/$fileLength',
+                );
+                request.response.headers.contentLength = chunkLen;
+                await request.response
+                    .addStream(file.openRead(start, safeEnd + 1))
+                    .catchError((_) {});
+              } else {
+                request.response.statusCode = HttpStatus.ok;
+                request.response.headers.contentLength = fileLength;
+                await request.response
+                    .addStream(file.openRead())
+                    .catchError((_) {});
+              }
             } else {
-              request.response.statusCode = HttpStatus.ok;
-              request.response.headers.contentLength = fileLength;
-              await request.response.addStream(file.openRead());
-            }
-          } else {
-            request.response.headers.contentType = ContentType.html;
-            request.response.write('''
+              request.response.headers.contentType = ContentType.html;
+              request.response.write('''
 <!DOCTYPE html>
 <html>
 <head>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <style>
-    html, body {
-      margin: 0;
-      padding: 0;
-      width: 100%;
-      height: 100%;
-      background: #000;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-    video {
-      width: 100%;
-      height: 100%;
-      max-height: 100vh;
-      object-fit: contain;
-      background: #000;
-    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    video { width: 100%; height: 100%; max-width: 100vw; max-height: 100vh; object-fit: contain; background: #000; }
   </style>
 </head>
 <body>
@@ -182,14 +212,16 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
 </body>
 </html>
 ''');
+            }
+            await request.response.close().catchError((_) {});
+          } catch (_) {
+            try {
+              await request.response.close();
+            } catch (_) {}
           }
-          await request.response.close();
-        } catch (_) {
-          try {
-            await request.response.close();
-          } catch (_) {}
-        }
-      });
+        },
+        onError: (_) {},
+      );
 
       if (!mounted) return;
       setState(() {
@@ -203,19 +235,25 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
 
   void _startPositionPolling() {
     _positionTimer?.cancel();
-    _positionTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
-      final result = await _controller?.evaluateJavascript(
-        source:
-            '(() => { const v = document.getElementById("player"); return v ? {t: v.currentTime || 0, d: isFinite(v.duration) ? v.duration : 0} : null; })()',
-      );
-      if (!mounted || result is! Map) return;
-      final t = (result['t'] as num?)?.toDouble() ?? 0;
-      final d = (result['d'] as num?)?.toDouble() ?? 0;
-      if (t != _positionSeconds || d != _durationSeconds) {
-        setState(() {
-          _positionSeconds = t;
-          _durationSeconds = d;
-        });
+    _positionTimer = Timer.periodic(const Duration(milliseconds: 600), (_) async {
+      if (_isDisposed || !mounted || _isRotating || _controller == null) return;
+      try {
+        final result = await _controller?.evaluateJavascript(
+          source:
+              '(() => { const v = document.getElementById("player"); return v ? {t: v.currentTime || 0, d: isFinite(v.duration) ? v.duration : 0} : null; })()',
+        );
+        if (!mounted || _isDisposed || result is! Map) return;
+        final t = (result['t'] as num?)?.toDouble() ?? 0;
+        final d = (result['d'] as num?)?.toDouble() ?? 0;
+        if ((t - _positionSeconds).abs() >= 0.4 ||
+            (d - _durationSeconds).abs() >= 0.5) {
+          setState(() {
+            _positionSeconds = t;
+            _durationSeconds = d;
+          });
+        }
+      } catch (_) {
+        // Safe no-op during surface recreation / orientation change.
       }
     });
   }
@@ -225,10 +263,12 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
         ? seconds.clamp(0.0, _durationSeconds)
         : seconds.clamp(0.0, double.infinity);
     setState(() => _positionSeconds = target.toDouble());
-    await _controller?.evaluateJavascript(
-      source:
-          'const v = document.getElementById("player"); if (v) v.currentTime = ${target.toDouble()};',
-    );
+    try {
+      await _controller?.evaluateJavascript(
+        source:
+            'const v = document.getElementById("player"); if (v) v.currentTime = ${target.toDouble()};',
+      );
+    } catch (_) {}
   }
 
   String _formatTime(double seconds) {
@@ -243,16 +283,29 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
 
   Future<void> _setSpeed(double rate) async {
     setState(() => _playbackRate = rate);
-    await _controller?.evaluateJavascript(
-      source:
-          'const v = document.getElementById("player"); if (v) v.playbackRate = $rate;',
-    );
+    try {
+      await _controller?.evaluateJavascript(
+        source:
+            'const v = document.getElementById("player"); if (v) v.playbackRate = $rate;',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _recoverFromRendererCrash() async {
+    if (_isDisposed || !mounted || _playerUrl == null) return;
+    setState(() {
+      _controller = null;
+      _webViewGeneration++;
+    });
   }
 
   @override
   void dispose() {
-    _restoreOrientations();
+    _isDisposed = true;
+    WidgetsBinding.instance.removeObserver(this);
     _positionTimer?.cancel();
+    _controller = null;
+    _restoreOrientations();
     _server?.close(force: true);
     super.dispose();
   }
@@ -263,233 +316,264 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
 
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF111216),
-        foregroundColor: Colors.white,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              task.displayLabel,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-            ),
-            Text(
-              '${task.sizeSummary} • ${task.video.typeBadge}',
-              style: const TextStyle(fontSize: 11, color: Colors.white70),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: _isLandscape ? 'Rotate to Portrait' : 'Rotate to Landscape',
-            icon: Icon(
-              _isLandscape
-                  ? Icons.stay_current_portrait_rounded
-                  : Icons.screen_rotation_rounded,
-            ),
-            onPressed: _toggleRotation,
-          ),
-          PopupMenuButton<double>(
-            tooltip: 'Playback speed',
-            initialValue: _playbackRate,
-            onSelected: _setSpeed,
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 0.5, child: Text('0.5×')),
-              PopupMenuItem(value: 0.75, child: Text('0.75×')),
-              PopupMenuItem(value: 1.0, child: Text('1.0× (Normal)')),
-              PopupMenuItem(value: 1.25, child: Text('1.25×')),
-              PopupMenuItem(value: 1.5, child: Text('1.5×')),
-              PopupMenuItem(value: 2.0, child: Text('2.0×')),
-            ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Center(
-                child: Text(
-                  '${_playbackRate}×',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: _error != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.redAccent),
-                      ),
-                    ),
-                  )
-                : _playerUrl == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : InAppWebView(
-                        initialUrlRequest: URLRequest(url: WebUri(_playerUrl!)),
-                        initialSettings: InAppWebViewSettings(
-                          javaScriptEnabled: true,
-                          mediaPlaybackRequiresUserGesture: false,
-                          allowsInlineMediaPlayback: true,
-                        ),
-                        onWebViewCreated: (c) {
-                          _controller = c;
-                          _startPositionPolling();
-                        },
-                        onEnterFullscreen: (c) async {
-                          await _autoRotateForVideo();
-                        },
-                        onExitFullscreen: (c) async {
-                          _isLandscape = false;
-                          await _restoreOrientations();
-                          if (mounted) setState(() {});
-                        },
-                      ),
-          ),
-          Container(
-            color: const Color(0xFF14151A),
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-            child: SafeArea(
-              top: false,
-              child: Column(
+      resizeToAvoidBottomInset: false,
+      appBar: _isLandscape
+          ? null
+          : AppBar(
+              backgroundColor: const Color(0xFF111216),
+              foregroundColor: Colors.white,
+              title: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Saved: ${task.outputPath}',
+                    task.displayLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11, color: Colors.white54),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                  if (_durationSeconds > 0) ...[
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        IconButton(
-                          tooltip: 'Back 10 seconds',
-                          icon: const Icon(Icons.replay_10,
-                              color: Colors.white, size: 26),
-                          onPressed: () =>
-                              _seekTo(_positionSeconds - 10),
+                  Text(
+                    '${task.sizeSummary} • ${task.video.typeBadge}',
+                    style: const TextStyle(fontSize: 11, color: Colors.white70),
+                  ),
+                ],
+              ),
+              actions: [
+                IconButton(
+                  tooltip: 'Rotate to Landscape',
+                  icon: const Icon(Icons.screen_rotation_rounded),
+                  onPressed: _toggleRotation,
+                ),
+                PopupMenuButton<double>(
+                  tooltip: 'Playback speed',
+                  initialValue: _playbackRate,
+                  onSelected: _setSpeed,
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 0.5, child: Text('0.5×')),
+                    PopupMenuItem(value: 0.75, child: Text('0.75×')),
+                    PopupMenuItem(value: 1.0, child: Text('1.0× (Normal)')),
+                    PopupMenuItem(value: 1.25, child: Text('1.25×')),
+                    PopupMenuItem(value: 1.5, child: Text('1.5×')),
+                    PopupMenuItem(value: 2.0, child: Text('2.0×')),
+                  ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Center(
+                      child: Text(
+                        '${_playbackRate}×',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
                         ),
-                        Text(
-                          _formatTime(_positionSeconds),
-                          style: const TextStyle(
-                              color: Colors.white70, fontSize: 12),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+      body: Column(
+        children: [
+          Expanded(
+            child: ColoredBox(
+              color: Colors.black,
+              child: _error != null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.redAccent),
                         ),
-                        Expanded(
-                          child: Slider(
-                            value: _positionSeconds
-                                .clamp(0.0, _durationSeconds)
-                                .toDouble(),
-                            max: _durationSeconds,
-                            onChanged: (v) =>
-                                setState(() => _positionSeconds = v),
-                            onChangeEnd: _seekTo,
+                      ),
+                    )
+                  : _playerUrl == null
+                      ? const Center(child: CircularProgressIndicator())
+                      : Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            RepaintBoundary(
+                              child: InAppWebView(
+                                key: ValueKey('local_player_$_webViewGeneration'),
+                                initialUrlRequest:
+                                    URLRequest(url: WebUri(_playerUrl!)),
+                                initialSettings: InAppWebViewSettings(
+                                  javaScriptEnabled: true,
+                                  mediaPlaybackRequiresUserGesture: false,
+                                  allowsInlineMediaPlayback: true,
+                                  useHybridComposition: false,
+                                  transparentBackground: false,
+                                  disableContextMenu: true,
+                                  allowsBackForwardNavigationGestures: false,
+                                  supportZoom: false,
+                                ),
+                                onWebViewCreated: (c) {
+                                  _controller = c;
+                                  _startPositionPolling();
+                                },
+                                onLoadStop: (c, _) async {
+                                  if (_positionSeconds > 1.0) {
+                                    await _seekTo(_positionSeconds);
+                                  }
+                                },
+                                onRenderProcessGone: (c, _) async {
+                                  await _recoverFromRendererCrash();
+                                },
+                                onEnterFullscreen: (c) async {
+                                  await _autoRotateForVideo();
+                                },
+                                onExitFullscreen: (c) async {
+                                  await _applyOrientation(landscape: false);
+                                },
+                              ),
+                            ),
+                            if (_isLandscape)
+                              Positioned(
+                                top: 10,
+                                right: 12,
+                                child: SafeArea(
+                                  child: Material(
+                                    color: Colors.black54,
+                                    shape: const CircleBorder(),
+                                    child: IconButton(
+                                      tooltip: 'Rotate to Portrait',
+                                      icon: const Icon(
+                                        Icons.stay_current_portrait_rounded,
+                                        color: Colors.white,
+                                      ),
+                                      onPressed: _toggleRotation,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+            ),
+          ),
+          if (!_isLandscape)
+            Container(
+              color: const Color(0xFF14151A),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Saved: ${task.outputPath}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          const TextStyle(fontSize: 11, color: Colors.white54),
+                    ),
+                    if (_durationSeconds > 0) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          IconButton(
+                            tooltip: 'Back 10 seconds',
+                            icon: const Icon(
+                              Icons.replay_10,
+                              color: Colors.white,
+                              size: 26,
+                            ),
+                            onPressed: () => _seekTo(_positionSeconds - 10),
                           ),
+                          Text(
+                            _formatTime(_positionSeconds),
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                          Expanded(
+                            child: Slider(
+                              value: _positionSeconds
+                                  .clamp(0.0, _durationSeconds)
+                                  .toDouble(),
+                              max: _durationSeconds,
+                              onChanged: (v) =>
+                                  setState(() => _positionSeconds = v),
+                              onChangeEnd: _seekTo,
+                            ),
+                          ),
+                          Text(
+                            _formatTime(_durationSeconds),
+                            style: const TextStyle(
+                              color: Colors.white70,
+                              fontSize: 12,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Forward 10 seconds',
+                            icon: const Icon(
+                              Icons.forward_10,
+                              color: Colors.white,
+                              size: 26,
+                            ),
+                            onPressed: () => _seekTo(_positionSeconds + 10),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: () async {
+                            final msg = await widget.downloadManager
+                                .shareOrReveal(task);
+                            if (!context.mounted || msg == null) return;
+                            ScaffoldMessenger.of(context)
+                                .showSnackBar(SnackBar(content: Text(msg)));
+                          },
+                          icon: const Icon(Icons.share, size: 18),
+                          label: const Text('Share / Folder'),
                         ),
-                        Text(
-                          _formatTime(_durationSeconds),
-                          style: const TextStyle(
-                              color: Colors.white70, fontSize: 12),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final err = await widget.downloadManager
+                                .saveToGallery(task);
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  err ?? 'Saved to Gallery (Magic Browser)',
+                                ),
+                              ),
+                            );
+                          },
+                          icon: Icon(task.savedToGallery ? Icons.check_circle : Icons.photo_library_outlined, size: 18, color: Colors.white),
+                          label: Text(task.savedToGallery ? 'Saved' : 'Gallery', style: const TextStyle(color: Colors.white)),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () { Navigator.pop(context); widget.onConvertRequested(); },
+                          icon: const Icon(Icons.high_quality_outlined, size: 18, color: Colors.white),
+                          label: const Text('Convert', style: TextStyle(color: Colors.white)),
                         ),
                         IconButton(
-                          tooltip: 'Forward 10 seconds',
-                          icon: const Icon(Icons.forward_10,
-                              color: Colors.white, size: 26),
-                          onPressed: () =>
-                              _seekTo(_positionSeconds + 10),
+                          tooltip: 'Copy file path',
+                          icon: const Icon(Icons.copy_rounded, size: 18, color: Colors.white70),
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: task.outputPath),
+                            );
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('File path copied')),
+                            );
+                          },
                         ),
                       ],
                     ),
                   ],
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      FilledButton.tonalIcon(
-                        onPressed: () async {
-                          final msg =
-                              await widget.downloadManager.shareOrReveal(task);
-                          if (!context.mounted || msg == null) return;
-                          ScaffoldMessenger.of(context)
-                              .showSnackBar(SnackBar(content: Text(msg)));
-                        },
-                        icon: const Icon(Icons.share, size: 18),
-                        label: const Text('Share / Folder'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          final err =
-                              await widget.downloadManager.saveToGallery(task);
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                err ?? 'Saved to Gallery (Magic Browser)',
-                              ),
-                            ),
-                          );
-                        },
-                        icon: Icon(
-                          task.savedToGallery
-                              ? Icons.check_circle
-                              : Icons.photo_library_outlined,
-                          size: 18,
-                          color: Colors.white,
-                        ),
-                        label: Text(
-                          task.savedToGallery ? 'Saved' : 'Gallery',
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          Navigator.pop(context);
-                          widget.onConvertRequested();
-                        },
-                        icon: const Icon(
-                          Icons.high_quality_outlined,
-                          size: 18,
-                          color: Colors.white,
-                        ),
-                        label: const Text(
-                          'Convert',
-                          style: TextStyle(color: Colors.white),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Copy file path',
-                        icon: const Icon(
-                          Icons.copy_rounded,
-                          size: 18,
-                          color: Colors.white70,
-                        ),
-                        onPressed: () async {
-                          await Clipboard.setData(
-                            ClipboardData(text: task.outputPath),
-                          );
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('File path copied')),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
