@@ -14,12 +14,6 @@ Fast, multi-platform Flutter browser (`com.shibaji.magic`) with Brave-style Shie
 git clone https://github.com/imshibaji/MagicBrowser.git
 cd MagicBrowser
 flutter pub get
-
-
-
-
-
-
 ```
 
 If platform runner folders are missing (clean-room repo), generate them once:
