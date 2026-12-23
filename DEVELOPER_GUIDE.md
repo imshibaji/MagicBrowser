@@ -1,9 +1,9 @@
-# Developer Guide — Magic Browser (`v1.0.12`)
+# Developer Guide — Magic Browser (`v1.0.14`)
 
 - **App Name:** Magic Browser
 - **Package / Bundle ID:** `com.shibaji.magic`
 - **GitHub Repository:** `https://github.com/imshibaji/MagicBrowser`
-- **Current Version:** `1.0.12+13`
+- **Current Version:** `1.0.14+15`
 - **Target Platforms:** Android (`minSdk 24+`), iOS (`15.0+`), Windows, macOS, Linux
 
 For GitHub Actions launching and release instructions, see [`README.md`](README.md).
@@ -87,6 +87,8 @@ On every update, bump the version consistently across:
 
 ## 4. Feature & Release History
 
+- **`v1.0.14` (2026-12-23)**: Set `compileSdk = 37` in `build_android` CI step to satisfy `permission_handler_android` AAR metadata requirement.
+- **`v1.0.13` (2026-12-23)**: Added `.gitignore` and `analysis_options.yaml`; patched `flutter_inappwebview_android` `proguard-android.txt` → `proguard-android-optimize.txt` for AGP 9 in CI; fixed Windows CMake `add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)` placement right after `project(...)`; added `NormalTheme` and `<queries>` to `ci_overrides/android/app/src/main/AndroidManifest.xml`.
 - **`v1.0.12` (2026-12-22)**: Reorganized `README.md` with the permanent GitHub Launching & Release Guide and expanded `DEVELOPER_GUIDE.md` with complete architecture, structure, standards, and trailing release history.
 - **`v1.0.11` (2026-12-22)**: Removed legacy `build.gradle.kts` override for AGP 9.0, added Windows MSVC 14.52 coroutine macro fix, enabled partial-success GitHub Releases (`Pending / On Hold` status table).
 - **`v1.0.10` (2026-12-22)**: Clean-room CI/CD overhaul using `ci_overrides/android/`, fresh runner generation per OS, Gradle cache + Maven `429` retry, per-OS icon configs, stale `widget_test.dart` cleanup.

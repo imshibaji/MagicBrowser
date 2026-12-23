@@ -1,4 +1,4 @@
-# Magic Browser (`v1.0.12`)
+# Magic Browser (`v1.0.14`)
 
 **Package / Organization ID:** `com.shibaji.magic`  
 **Official Repository:** [https://github.com/imshibaji/MagicBrowser](https://github.com/imshibaji/MagicBrowser)  
@@ -30,7 +30,7 @@ rm -rf android ios macos linux windows test/widget_test.dart
 git init   # skip if already initialized
 git remote add origin https://github.com/imshibaji/MagicBrowser.git  # skip if already set
 git add -A
-git commit -m "Launch Magic Browser v1.0.12"
+git commit -m "Launch Magic Browser v1.0.14"
 git branch -M main
 git push -u origin main
 ```
@@ -106,6 +106,8 @@ Magic Browser **only tracks standard, unencrypted / non-DRM web video streams**.
 
 | Version | Highlights |
 | :--- | :--- |
+| `v1.0.14` | Patched Android CI `compileSdk = 37` (required by `permission_handler_android` under `:app:checkReleaseAarMetadata`). |
+| `v1.0.13` | Clean-room fresh package: added `.gitignore` & `analysis_options.yaml`, patched AGP 9 `proguard-android-optimize.txt` in `build_android`, fixed Windows MSVC 14.52 CMake macro ordering in `build_windows`, and added `NormalTheme` + `<queries>` to `ci_overrides/android/.../AndroidManifest.xml`. |
 | `v1.0.12` | Finalized permanent **GitHub Launching & Release Guide** in `README.md` and complete architecture/development guide in `DEVELOPER_GUIDE.md` with release history placed at the end. |
 | `v1.0.11` | Fixed AGP 9.0 `kotlinOptions` error & Windows MSVC 14.52 `<experimental/coroutine>` error; added **partial-success GitHub Releases** (publishes succeeded OS builds immediately and lists failed ones as `Pending / On Hold`). |
 | `v1.0.10` | Clean-room CI/CD overhaul: moved Android overrides to `ci_overrides/android/`, fresh runner generation per OS, Gradle cache + Maven `429` retry loop, per-OS launcher icon configs, automatic stale `widget_test.dart` cleanup. |

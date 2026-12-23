@@ -1,0 +1,50 @@
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.buildlog/
+.history
+.svn/
+migrate_working_dir/
+
+# IntelliJ / Android Studio / VS Code
+*.iml
+*.ipr
+*.iws
+.idea/
+.vscode/
+
+# Flutter / Dart / Pub
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+/build/
+
+# Generated platform runners (CI generates clean runners from scratch using ci_overrides/)
+/android/
+/ios/
+/macos/
+/linux/
+/windows/
+
+# Local secrets & signing
+**/local.properties
+**/*.jks
+**/*.keystore
+key.properties
+
+# Release artifacts
+*.apk
+*.aab
+*.ipa
+*.zip
+*.tar.gz
+
+# Temporary launcher icon configs
+flutter_launcher_icons_*.yaml

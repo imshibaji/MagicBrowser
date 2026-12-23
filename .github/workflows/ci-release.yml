@@ -62,13 +62,16 @@ jobs:
           flutter create . --org com.shibaji --project-name magic_browser --platforms=android
           cp -r ci_overrides/android/* android/
           rm -f android/app/src/main/kotlin/com/shibaji/magic_browser/MainActivity.kt
+          sed -i 's/compileSdk = .*/compileSdk = 37/' android/app/build.gradle.kts
+          sed -i 's/compileSdk = .*/compileSdk = 37/' android/app/build.gradle.kts
           sed -i 's/minSdk = .*/minSdk = 24/' android/app/build.gradle.kts
           sed -i 's/namespace = ".*"/namespace = "com.shibaji.magic"/' android/app/build.gradle.kts
           sed -i 's/applicationId = ".*"/applicationId = "com.shibaji.magic"/' android/app/build.gradle.kts
 
-      - name: Get dependencies & generate Android icon
+      - name: Get dependencies, patch AGP 9 ProGuard & generate Android icon
         run: |
           flutter pub get
+          find "$HOME/.pub-cache/hosted/pub.dev" -path "*/flutter_inappwebview_android-*/android/build.gradle" -exec sed -i "s/proguard-android\.txt/proguard-android-optimize.txt/g" {} +
           cat << 'YAML' > flutter_launcher_icons_android.yaml
           flutter_launcher_icons:
             android: true
@@ -111,21 +114,28 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate clean Windows runner from scratch
+      - name: Generate clean Windows runner & patch MSVC 14.52 coroutine flag
         shell: pwsh
         run: |
           if (Test-Path windows) { Remove-Item -Recurse -Force windows }
           flutter create . --org com.shibaji --project-name magic_browser --platforms=windows
-          Add-Content -Path "windows\CMakeLists.txt" -Value "`nadd_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)"
+          $cmakePath = "windows\CMakeLists.txt"
+          $cmake = Get-Content $cmakePath -Raw
+          $macro = "add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)"
+          if ($cmake -notmatch "_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS") {
+            $cmake = $cmake -replace "(project\([^\)]*\))", "`$1`n`n$macro"
+            Set-Content -Path $cmakePath -Value $cmake
+          }
           flutter pub get
-          @"
-          flutter_launcher_icons:
-            android: false
-            ios: false
-            windows:
-              generate: true
-              image_path: "assets/icon/magic_browser_icon.png"
-          "@ | Set-Content -Path flutter_launcher_icons_windows.yaml
+          $iconYaml = @(
+            "flutter_launcher_icons:",
+            "  android: false",
+            "  ios: false",
+            "  windows:",
+            "    generate: true",
+            "    image_path: `"assets/icon/magic_browser_icon.png`""
+          ) -join "`n"
+          Set-Content -Path flutter_launcher_icons_windows.yaml -Value $iconYaml
           dart run flutter_launcher_icons -f flutter_launcher_icons_windows.yaml
           Remove-Item flutter_launcher_icons_windows.yaml -ErrorAction SilentlyContinue
 
