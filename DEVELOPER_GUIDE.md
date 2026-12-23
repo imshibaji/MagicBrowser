@@ -1,9 +1,9 @@
-# Developer Guide — Magic Browser (`v1.0.15`)
+# Developer Guide — Magic Browser (`v1.0.17`)
 
 - **App Name:** Magic Browser
 - **Package / Bundle ID:** `com.shibaji.magic`
 - **GitHub Repository:** `https://github.com/imshibaji/MagicBrowser`
-- **Current Version:** `1.0.15+16`
+- **Current Version:** `1.0.17+18`
 - **Target Platforms:** Android (`minSdk 24+`), iOS (`15.0+`), Windows, macOS, Linux
 
 For GitHub Actions launching and release instructions, see [`README.md`](README.md).
@@ -87,6 +87,8 @@ On every update, bump the version consistently across:
 
 ## 4. Feature & Release History
 
+- **`v1.0.17` (2026-12-23)**: Added `ci_overrides/macos/Runner/` (`DebugProfile.entitlements`, `Release.entitlements` with `com.apple.security.network.client`, and `MainFlutterWindow.swift` with `titleVisibility = .hidden` / `titlebarAppearsTransparent = true` / `fullSizeContentView`); added macOS traffic-light padding in Desktop tab strip; guarded `useShouldInterceptRequest`/`useHybridComposition` to Android only; added visible `onReceivedError` retry screen.
+- **`v1.0.16` (2026-12-23)**: Fixed startup blank-screen risk by guarding `PullToRefreshController` to mobile platforms only (`AppMeta.isMobilePlatform`), initializing the initial New Tab directly without `setState()` in `initState()`, and calling `settings.load()` asynchronously after `runApp()`.
 - **`v1.0.15` (2026-12-23)**: Complete Brave-style UI overhaul — replaced `NavigationRail`/`NavigationBar` shell in `HomeShell` with native full-screen browser chrome (`BrowserScreen` + `Navigator.push` routes for Downloads, Converter, Settings), added Desktop tab strip/bookmarks bar/inline Omnibox Shield & Video badges, Mobile top Omnibox + bottom browser bar, and new `NewTabPage` with bundled alpine wallpaper (`assets/images/ntp_wallpaper.png`) and frosted glass Stats / Media / Magic Shield cards.
 - **`v1.0.14` (2026-12-23)**: Set `compileSdk = 37` in `build_android` CI step to satisfy `permission_handler_android` AAR metadata requirement.
 - **`v1.0.13` (2026-12-23)**: Added `.gitignore` and `analysis_options.yaml`; patched `flutter_inappwebview_android` `proguard-android.txt` → `proguard-android-optimize.txt` for AGP 9 in CI; fixed Windows CMake `add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)` placement right after `project(...)`; added `NormalTheme` and `<queries>` to `ci_overrides/android/app/src/main/AndroidManifest.xml`.

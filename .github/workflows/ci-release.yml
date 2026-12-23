@@ -168,6 +168,7 @@ jobs:
         run: |
           rm -rf macos
           flutter create . --org com.shibaji --project-name magic_browser --platforms=macos
+          cp -r ci_overrides/macos/* macos/
           sed -i '' 's/PRODUCT_NAME = .*/PRODUCT_NAME = Magic Browser/' macos/Runner/Configs/AppInfo.xcconfig
           sed -i '' 's/PRODUCT_BUNDLE_IDENTIFIER = .*/PRODUCT_BUNDLE_IDENTIFIER = com.shibaji.magic/' macos/Runner/Configs/AppInfo.xcconfig
           flutter pub get

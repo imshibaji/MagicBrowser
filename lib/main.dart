@@ -4,11 +4,11 @@ import 'config/app_meta.dart';
 import 'screens/home_shell.dart';
 import 'services/browser_settings_service.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = BrowserSettingsService();
-  await settings.load();
   runApp(MagicBrowserApp(settings: settings));
+  settings.load();
 }
 
 class MagicBrowserApp extends StatelessWidget {

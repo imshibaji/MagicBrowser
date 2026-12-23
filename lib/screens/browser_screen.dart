@@ -24,6 +24,7 @@ class BrowserTabModel {
   bool readerMode;
   bool nightMode;
   bool hasLoadedWebView;
+  String? loadError;
   InAppWebViewController? controller;
   final Map<String, DetectedVideo> detectedVideos = {};
 
@@ -78,7 +79,7 @@ class _BrowserScreenState extends State<BrowserScreen>
   int _findMatches = 0;
   int _findActiveMatch = 0;
 
-  late final PullToRefreshController _pullToRefreshController;
+  PullToRefreshController? _pullToRefreshController;
 
   BrowserTabModel get _activeTab => _tabs[_activeTabIndex];
 
@@ -90,12 +91,24 @@ class _BrowserScreenState extends State<BrowserScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _desktopMode = widget.settings.desktopModeDefault;
-    _pullToRefreshController = PullToRefreshController(
-      onRefresh: () async {
-        await _activeTab.controller?.reload();
-      },
+    if (AppMeta.isMobilePlatform) {
+      try {
+        _pullToRefreshController = PullToRefreshController(
+          onRefresh: () async {
+            await _activeTab.controller?.reload();
+          },
+        );
+      } catch (_) {}
+    }
+    _tabs.add(
+      BrowserTabModel(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        isIncognito: false,
+        url: kNewTabUrl,
+        title: 'New tab',
+      ),
     );
-    _createNewTab(isIncognito: false, initialUrl: kNewTabUrl);
+    _activeTabIndex = 0;
     _loadSavedData();
     widget.settings.addListener(_onSettingsChanged);
   }
@@ -136,7 +149,7 @@ class _BrowserScreenState extends State<BrowserScreen>
       mediaPlaybackRequiresUserGesture: false,
       allowsInlineMediaPlayback: true,
       allowsPictureInPictureMediaPlayback: true,
-      useHybridComposition: true,
+      useHybridComposition: AppMeta.isAndroid,
       incognito: isIncognito,
       cacheEnabled: !isIncognito,
       saveFormData: !isIncognito,
@@ -145,7 +158,7 @@ class _BrowserScreenState extends State<BrowserScreen>
       preferredContentMode: _desktopMode
           ? UserPreferredContentMode.DESKTOP
           : UserPreferredContentMode.MOBILE,
-      useShouldInterceptRequest: true,
+      useShouldInterceptRequest: AppMeta.isAndroid,
       javaScriptCanOpenWindowsAutomatically: !settings.blockPopups,
       supportMultipleWindows: true,
       contentBlockers:
@@ -254,6 +267,7 @@ class _BrowserScreenState extends State<BrowserScreen>
     setState(() {
       tab.url = urlStr;
       tab.progress = 0.1;
+      tab.loadError = null;
       tab.detectedVideos.clear();
       tab.hasLoadedWebView = true;
       _urlController.text = urlStr;
@@ -1118,7 +1132,7 @@ class _BrowserScreenState extends State<BrowserScreen>
         Container(
           height: 38,
           color: stripBg,
-          padding: const EdgeInsets.only(left: 10, right: 8, top: 6),
+          padding: EdgeInsets.only(left: AppMeta.isMacOS ? 76 : 10, right: 8, top: 6),
           child: Row(
             children: [
               Expanded(
@@ -1634,7 +1648,7 @@ class _BrowserScreenState extends State<BrowserScreen>
       );
     }
 
-    return InAppWebView(
+    final webView = InAppWebView(
       key: ValueKey(t.id),
       initialUrlRequest: URLRequest(url: WebUri(t.url)),
       pullToRefreshController: _pullToRefreshController,
@@ -1684,6 +1698,7 @@ class _BrowserScreenState extends State<BrowserScreen>
         if (url == null) return;
         setState(() {
           t.url = url.toString();
+          t.loadError = null;
           if (t == _activeTab) _syncUrlController(t);
           t.detectedVideos.clear();
         });
@@ -1694,7 +1709,7 @@ class _BrowserScreenState extends State<BrowserScreen>
         }
       },
       onLoadStop: (controller, url) async {
-        _pullToRefreshController.endRefreshing();
+        _pullToRefreshController?.endRefreshing();
         await controller.evaluateJavascript(
           source: kVideoSnifferUserScript,
         );
@@ -1719,6 +1734,15 @@ class _BrowserScreenState extends State<BrowserScreen>
         }
         if (url != null) {
           await _recordHistory(t, t.title, url.toString());
+        }
+      },
+      onReceivedError: (controller, request, error) {
+        if (!mounted) return;
+        if (request.isForMainFrame == true) {
+          setState(() {
+            t.progress = 1.0;
+            t.loadError = '${error.description} (${error.type.toNativeValue()})';
+          });
         }
       },
       onProgressChanged: (_, progress) {
@@ -1759,6 +1783,52 @@ class _BrowserScreenState extends State<BrowserScreen>
         }
         return null;
       },
+    );
+
+    if (t.loadError == null) return webView;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        webView,
+        Container(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          padding: const EdgeInsets.all(24),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.wifi_off_rounded, size: 48, color: Colors.grey),
+                const SizedBox(height: 12),
+                const Text(
+                  'Unable to load this page',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  t.url,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  t.loadError!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12.5, color: Colors.redAccent),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () {
+                    setState(() => t.loadError = null);
+                    _navigateToInput(t.url);
+                  },
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 

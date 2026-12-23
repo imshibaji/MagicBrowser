@@ -1,4 +1,4 @@
-# Magic Browser (`v1.0.15`)
+# Magic Browser (`v1.0.17`)
 
 **Package / Organization ID:** `com.shibaji.magic`  
 **Official Repository:** [https://github.com/imshibaji/MagicBrowser](https://github.com/imshibaji/MagicBrowser)  
@@ -30,7 +30,7 @@ rm -rf android ios macos linux windows test/widget_test.dart
 git init   # skip if already initialized
 git remote add origin https://github.com/imshibaji/MagicBrowser.git  # skip if already set
 git add -A
-git commit -m "Launch Magic Browser v1.0.15"
+git commit -m "Launch Magic Browser v1.0.17"
 git branch -M main
 git push -u origin main
 ```
@@ -106,6 +106,8 @@ Magic Browser **only tracks standard, unencrypted / non-DRM web video streams**.
 
 | Version | Highlights |
 | :--- | :--- |
+| `v1.0.17` | Fixed **macOS webpages not loading** (added `ci_overrides/macos/` network & download entitlements + Android-guarded `useShouldInterceptRequest`/`useHybridComposition`), **hidden native macOS titlebar** (`fullSizeContentView` with traffic lights inside the tab strip), and added visible main-frame `onReceivedError` retry overlay. |
+| `v1.0.16` | Fixed blank-screen startup crash on Desktop & slow storage: made `PullToRefreshController` mobile-only (`AppMeta.isMobilePlatform`), initialized first tab without `setState()` in `initState()`, and moved `settings.load()` after `runApp()`. |
 | `v1.0.15` | Full **Brave-style Desktop & Mobile Browser UI overhaul**: removed `NavigationRail`/`NavigationBar` wrapper, added Desktop tab strip + pill Omnibox with inline Shield/Video badges + bookmarks bar, Mobile top Omnibox + bottom action bar, and full-bleed scenic **New Tab Page** (`assets/images/ntp_wallpaper.png`) with shortcuts, floating search pill, and frosted glass Stats / Media / Magic Shield cards. |
 | `v1.0.14` | Patched Android CI `compileSdk = 37` (required by `permission_handler_android` under `:app:checkReleaseAarMetadata`). |
 | `v1.0.13` | Clean-room fresh package: added `.gitignore` & `analysis_options.yaml`, patched AGP 9 `proguard-android-optimize.txt` in `build_android`, fixed Windows MSVC 14.52 CMake macro ordering in `build_windows`, and added `NormalTheme` + `<queries>` to `ci_overrides/android/.../AndroidManifest.xml`. |
