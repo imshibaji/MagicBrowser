@@ -1,24 +1,36 @@
-/// JavaScript helpers for mobile browser media & reading enhancements:
-///  - Background playback (prevents players from pausing on tab switch / screen lock)
+/// JavaScript helpers for mobile & desktop browser media and reading enhancements:
+///  - YouTube / HTML5 Background playback (injected at AT_DOCUMENT_START so
+///    sites never receive hidden/paused visibility transitions)
 ///  - HTML5 Picture-in-Picture (PiP) trigger
 ///  - Night / Dark web mode toggle
 ///  - Reader mode extraction
 class BackgroundMediaJs {
-  /// Overrides Page Visibility API so HTML5 video/audio continues playing
-  /// when the user switches tabs, minimizes the app, or locks the screen.
+  /// Overrides Page Visibility API & intercepts visibility/pagehide/blur events
+  /// so YouTube and HTML5 video/audio keep playing when the user switches tabs,
+  /// minimizes the app, or turns the screen off.
   static const String keepPlayingInBackgroundScript = r'''
   (function() {
     if (window.__vbBackgroundPlayActive) return;
     window.__vbBackgroundPlayActive = true;
+    window.__vbAllowBackgroundPlay = true;
+    window.__vbLastUserGestureTs = 0;
 
     try {
       Object.defineProperty(document, 'hidden', { get: () => false, configurable: true });
       Object.defineProperty(document, 'visibilityState', { get: () => 'visible', configurable: true });
       Object.defineProperty(document, 'webkitHidden', { get: () => false, configurable: true });
       Object.defineProperty(document, 'webkitVisibilityState', { get: () => 'visible', configurable: true });
+      document.hasFocus = function() { return true; };
     } catch (e) {}
 
-    const blockEvents = ['visibilitychange', 'webkitvisibilitychange', 'blur', 'freeze'];
+    // Track explicit user taps/clicks so intentional pause is respected
+    ['pointerdown', 'touchstart', 'keydown', 'click'].forEach((evt) => {
+      window.addEventListener(evt, () => {
+        window.__vbLastUserGestureTs = Date.now();
+      }, true);
+    });
+
+    const blockEvents = ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'blur', 'freeze'];
     blockEvents.forEach((evt) => {
       window.addEventListener(evt, (e) => {
         if (window.__vbAllowBackgroundPlay !== false) {
@@ -32,17 +44,50 @@ class BackgroundMediaJs {
       }, true);
     });
 
-    // Resume MediaSession support for lockscreen controls
+    // Guard against YouTube / SPA auto-pause triggered by backgrounding
+    const origPause = HTMLMediaElement.prototype.pause;
+    HTMLMediaElement.prototype.pause = function() {
+      const recentlyInteracted = (Date.now() - window.__vbLastUserGestureTs) < 1200;
+      if (window.__vbAllowBackgroundPlay !== false && !recentlyInteracted && !this.ended && this.currentTime > 0 && this.readyState >= 2) {
+        // Ignore silent background auto-pause attempts
+        return;
+      }
+      return origPause.apply(this, arguments);
+    };
+
+    // Helper called by Flutter when the app transitions to background
+    window.__vbResumeBackgroundMedia = function() {
+      if (window.__vbAllowBackgroundPlay === false) return;
+      try {
+        document.querySelectorAll('video, audio').forEach((m) => {
+          if (m.paused && !m.ended && m.currentTime > 0 && m.readyState >= 2) {
+            m.play().catch(() => {});
+          }
+        });
+      } catch (e) {}
+    };
+
+    // Lockscreen / Notification MediaSession controls
     if ('mediaSession' in navigator) {
       const syncMediaSession = () => {
         const video = document.querySelector('video');
         if (!video) return;
-        navigator.mediaSession.setActionHandler('play', () => video.play().catch(() => {}));
-        navigator.mediaSession.setActionHandler('pause', () => video.pause());
-        navigator.mediaSession.setActionHandler('seekbackward', () => { video.currentTime = Math.max(0, video.currentTime - 10); });
-        navigator.mediaSession.setActionHandler('seekforward', () => { video.currentTime = Math.min(video.duration || 999999, video.currentTime + 10); });
+        try {
+          navigator.mediaSession.setActionHandler('play', () => video.play().catch(() => {}));
+          navigator.mediaSession.setActionHandler('pause', () => {
+            window.__vbLastUserGestureTs = Date.now();
+            origPause.call(video);
+          });
+          navigator.mediaSession.setActionHandler('seekbackward', () => {
+            video.currentTime = Math.max(0, video.currentTime - 10);
+          });
+          navigator.mediaSession.setActionHandler('seekforward', () => {
+            video.currentTime = Math.min(video.duration || 999999, video.currentTime + 10);
+          });
+        } catch (e) {}
       };
       setTimeout(syncMediaSession, 1200);
+      setTimeout(syncMediaSession, 3500);
     }
   })();
   ''';

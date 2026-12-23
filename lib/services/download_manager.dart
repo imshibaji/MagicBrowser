@@ -171,6 +171,43 @@ class DownloadManager extends ChangeNotifier {
         return;
       }
 
+      // Sniff first 256 bytes so we NEVER save a 0.1 MB HTML error page or
+      // raw HLS (.m3u8) text playlist as a corrupted .mp4 file.
+      final raf = await f.open();
+      String headText = '';
+      try {
+        final len = await raf.length();
+        final sample = await raf.read(len < 256 ? len : 256);
+        headText = String.fromCharCodes(sample).trimLeft();
+      } finally {
+        await raf.close();
+      }
+      final headLower = headText.toLowerCase();
+
+      if (headText.startsWith('#EXTM3U')) {
+        // Server sent an HLS playlist without .m3u8 in the URL -> remux via FFmpeg!
+        await f.delete();
+        _dioCancelTokens.remove(task.id);
+        task.statusMessage = 'Detected HLS playlist, downloading segments via FFmpeg...';
+        notifyListeners();
+        await _downloadAdaptiveStream(task, finalOutputPath: finalOutputPath);
+        return;
+      }
+
+      if (headLower.startsWith('<!doctype') ||
+          headLower.startsWith('<html') ||
+          headLower.startsWith('<head') ||
+          headLower.startsWith('<script') ||
+          (headText.startsWith('{') && headText.contains('error'))) {
+        await f.delete();
+        _dioCancelTokens.remove(task.id);
+        task.status = TaskStatus.failed;
+        task.statusMessage =
+            'Server returned an HTML/login page instead of video data. Play the video briefly and pick the stream URL.';
+        notifyListeners();
+        return;
+      }
+
       _dioCancelTokens.remove(task.id);
       await _finalizeOrConvert(task, finalOutputPath);
     } on DioException catch (e) {
@@ -219,6 +256,14 @@ class DownloadManager extends ChangeNotifier {
         _ffmpegSessionIds.remove(task.id);
 
         if (ReturnCode.isSuccess(rc)) {
+          final out = File(task.outputPath);
+          if (!await out.exists() || await out.length() < 32 * 1024) {
+            task.status = TaskStatus.failed;
+            task.statusMessage =
+                'Stream produced an empty/invalid file (may be DRM or expired link)';
+            notifyListeners();
+            return;
+          }
           await _finalizeOrConvert(task, finalOutputPath);
         } else if (ReturnCode.isCancel(rc)) {
           task.status = TaskStatus.cancelled;

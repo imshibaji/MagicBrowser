@@ -1,12 +1,15 @@
 import 'dart:collection';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../config/app_meta.dart';
 import '../models/video_models.dart';
 import '../services/ad_blocker_service.dart';
 import '../services/background_media_js.dart';
+import '../services/context_menu_js.dart';
 import '../services/browser_settings_service.dart';
 import '../services/browser_storage_service.dart';
 import '../services/download_manager.dart';
@@ -28,6 +31,7 @@ class BrowserTabModel {
   bool nightMode;
   bool hasLoadedWebView;
   String? loadError;
+  String? groupName;
   InAppWebViewController? controller;
   final Map<String, DetectedVideo> detectedVideos = {};
 
@@ -41,6 +45,7 @@ class BrowserTabModel {
     this.readerMode = false,
     this.nightMode = false,
     this.hasLoadedWebView = false,
+    this.groupName,
   });
 
   bool get isNewTab => url == kNewTabUrl || url.isEmpty;
@@ -84,6 +89,9 @@ class _BrowserScreenState extends State<BrowserScreen>
   bool _desktopMode = false;
   bool _showFindBar = false;
   bool _isInPipMode = false;
+  double? _fabLeft;
+  double? _fabTop;
+  int _groupCounter = 1;
   int _findMatches = 0;
   int _findActiveMatch = 0;
 
@@ -168,6 +176,14 @@ class _BrowserScreenState extends State<BrowserScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if ((state == AppLifecycleState.inactive ||
+            state == AppLifecycleState.paused) &&
+        widget.settings.backgroundPlayEnabled) {
+      _activeTab.controller?.evaluateJavascript(
+        source:
+            'if (window.__vbResumeBackgroundMedia) window.__vbResumeBackgroundMedia();',
+      );
+    }
     if (state == AppLifecycleState.inactive &&
         widget.settings.autoPipOnMinimize &&
         _activeTab.detectedVideos.isNotEmpty &&
@@ -710,6 +726,135 @@ class _BrowserScreenState extends State<BrowserScreen>
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  void _showContextMenuSheet(BrowserTabModel tab, Map<dynamic, dynamic> data) {
+    final kind = data['type']?.toString() ?? 'page';
+    final href = data['href']?.toString() ?? '';
+    final src = data['src']?.toString() ?? '';
+    final targetUrl = href.isNotEmpty ? href : (src.isNotEmpty ? src : tab.url);
+    final label = data['text']?.toString().trim() ?? '';
+
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                label.isNotEmpty ? label : targetUrl,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+              ),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.tab),
+              title: const Text('Open in New Tab'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _createNewTab(
+                  isIncognito: tab.isIncognito,
+                  initialUrl: targetUrl,
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.privacy_tip_outlined),
+              title: const Text('Open in New Private Tab'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _createNewTab(
+                  isIncognito: true,
+                  initialUrl: targetUrl,
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.open_in_new),
+              title: const Text('Open in New Window'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                if (AppMeta.isDesktopPlatform) {
+                  try {
+                    await Process.start(
+                      Platform.resolvedExecutable,
+                      [],
+                      mode: ProcessStartMode.detached,
+                    );
+                    return;
+                  } catch (_) {}
+                }
+                _createNewTab(
+                  isIncognito: tab.isIncognito,
+                  initialUrl: targetUrl,
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.workspaces_outline),
+              title: const Text('Open in New Tab Group'),
+              onTap: () {
+                Navigator.pop(ctx);
+                final gName = 'Group ${_groupCounter++}';
+                _createNewTab(
+                  isIncognito: tab.isIncognito,
+                  initialUrl: targetUrl,
+                );
+                setState(() => _activeTab.groupName = gName);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Opened in $gName'),
+                    duration: const Duration(seconds: 2),
+                  ),
+                );
+              },
+            ),
+            if (kind == 'video' || src.isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.download_rounded, color: Color(0xFFFF3B30)),
+                title: const Text('Download Video'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  if (src.startsWith('http')) {
+                    final lower = src.toLowerCase();
+                    await _registerDetectedVideo(tab, {
+                      'url': src,
+                      'title': label.isNotEmpty ? label : tab.title,
+                      'pageUrl': tab.url,
+                      'streamType': lower.contains('.m3u8')
+                          ? 'hls'
+                          : (lower.contains('.mpd') ? 'dash' : 'direct'),
+                      'mimeType': lower.contains('.webm') ? 'video/webm' : 'video/mp4',
+                    });
+                  }
+                  if (mounted) _showDetectedVideosSheet();
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.copy),
+              title: const Text('Copy Link Address'),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await Clipboard.setData(ClipboardData(text: targetUrl));
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Link copied'),
+                    duration: Duration(seconds: 2),
+                  ),
+                );
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -1795,6 +1940,14 @@ class _BrowserScreenState extends State<BrowserScreen>
           source: kVideoSnifferUserScript,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
         ),
+        UserScript(
+          source: BackgroundMediaJs.keepPlayingInBackgroundScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+        UserScript(
+          source: kContextMenuUserScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
       ]),
       initialSettings: _buildWebViewSettings(
         isIncognito: t.isIncognito,
@@ -1811,6 +1964,30 @@ class _BrowserScreenState extends State<BrowserScreen>
             return null;
           },
         );
+        controller.addJavaScriptHandler(
+          handlerName: 'onContextMenuRequested',
+          callback: (args) {
+            if (args.isNotEmpty && args.first is Map && mounted) {
+              _showContextMenuSheet(t, args.first as Map);
+            }
+            return null;
+          },
+        );
+      },
+      onLongPressHitTestResult: (controller, hitTestResult) async {
+        final extra = hitTestResult.extra;
+        if (extra == null || extra.isEmpty || !mounted) return;
+        final lower = extra.toLowerCase();
+        final isVideo = lower.contains('.mp4') ||
+            lower.contains('.webm') ||
+            lower.contains('.m3u8');
+        _showContextMenuSheet(t, {
+          'type': isVideo ? 'video' : 'link',
+          'href': extra,
+          'src': isVideo ? extra : '',
+          'text': t.title,
+          'pageUrl': t.url,
+        });
       },
       onFindResultReceived: (
         controller,
@@ -2093,83 +2270,105 @@ class _BrowserScreenState extends State<BrowserScreen>
                   ),
                 ),
               Expanded(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: IndexedStack(
-                        index: _activeTabIndex,
-                        children: _tabs
-                            .map((t) => _buildTabContent(t, isDesktop))
-                            .toList(),
-                      ),
-                    ),
-                    if (detectedCount > 0 && !_isInPipMode)
-                      Positioned(
-                        right: 0,
-                        bottom: 0,
-                        child: SafeArea(
-                          top: false,
-                          left: false,
-                          bottom: isDesktop,
-                          minimum: const EdgeInsets.all(14),
-                          child: AnimatedScale(
-                            scale: 1.0,
-                            duration: const Duration(milliseconds: 220),
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                Material(
-                                  color: const Color(0xFFFF3B30),
-                                  shape: const CircleBorder(),
-                                  elevation: 6,
-                                  shadowColor: Colors.black54,
-                                  child: InkWell(
-                                    customBorder: const CircleBorder(),
-                                    onTap: _showDetectedVideosSheet,
-                                    child: const SizedBox(
-                                      width: 52,
-                                      height: 52,
-                                      child: Icon(
-                                        Icons.download_rounded,
-                                        color: Colors.white,
-                                        size: 28,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                if (detectedCount > 1)
-                                  Positioned(
-                                    right: -2,
-                                    top: -2,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 5,
-                                        vertical: 1.5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: Colors.black87,
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(
-                                          color: Colors.white,
-                                          width: 1.5,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        '$detectedCount',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
+                child: LayoutBuilder(
+                  builder: (ctx, vp) {
+                    const double btnSize = 52;
+                    const double pad = 12;
+                    final safePad = MediaQuery.paddingOf(ctx);
+                    final minX = safePad.left + pad;
+                    final maxX = (vp.maxWidth - safePad.right - btnSize - pad)
+                        .clamp(minX, double.infinity);
+                    final minY = pad;
+                    final maxY = (vp.maxHeight -
+                            (isDesktop ? safePad.bottom : 0) -
+                            btnSize -
+                            pad)
+                        .clamp(minY, double.infinity);
+                    final left = (_fabLeft ?? maxX).clamp(minX, maxX);
+                    final top = (_fabTop ?? maxY).clamp(minY, maxY);
+
+                    return Stack(
+                      children: [
+                        Positioned.fill(
+                          child: IndexedStack(
+                            index: _activeTabIndex,
+                            children: _tabs
+                                .map((t) => _buildTabContent(t, isDesktop))
+                                .toList(),
                           ),
                         ),
-                      ),
-                  ],
+                        if (detectedCount > 0 && !_isInPipMode)
+                          Positioned(
+                            left: left,
+                            top: top,
+                            child: GestureDetector(
+                              onPanUpdate: (details) {
+                                setState(() {
+                                  _fabLeft =
+                                      ((_fabLeft ?? maxX) + details.delta.dx)
+                                          .clamp(minX, maxX);
+                                  _fabTop =
+                                      ((_fabTop ?? maxY) + details.delta.dy)
+                                          .clamp(minY, maxY);
+                                });
+                              },
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Material(
+                                    color: const Color(0xFFFF3B30),
+                                    shape: const CircleBorder(),
+                                    elevation: 6,
+                                    shadowColor: Colors.black54,
+                                    child: InkWell(
+                                      customBorder: const CircleBorder(),
+                                      onTap: _showDetectedVideosSheet,
+                                      child: const SizedBox(
+                                        width: btnSize,
+                                        height: btnSize,
+                                        child: Icon(
+                                          Icons.download_rounded,
+                                          color: Colors.white,
+                                          size: 28,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  if (detectedCount > 1)
+                                    Positioned(
+                                      right: -2,
+                                      top: -2,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 5,
+                                          vertical: 1.5,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black87,
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          border: Border.all(
+                                            color: Colors.white,
+                                            width: 1.5,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '$detectedCount',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
               ),
               if (!isDesktop && !_isInPipMode) _buildMobileBottomBar(context, tab),
