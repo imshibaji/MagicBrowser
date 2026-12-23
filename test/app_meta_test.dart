@@ -11,7 +11,7 @@ void main() {
   });
 
   test('AutoUpdateService semantic version comparison works', () {
-    expect(AutoUpdateService.isNewerVersion('1.0.31', 'v1.0.31'), isTrue);
+    expect(AutoUpdateService.isNewerVersion('1.0.30', 'v1.0.31'), isTrue);
     expect(AutoUpdateService.isNewerVersion('1.0.31', '1.1.0'), isTrue);
     expect(AutoUpdateService.isNewerVersion('1.0.31', '2.0.0'), isTrue);
     expect(AutoUpdateService.isNewerVersion('1.0.31', '1.0.31'), isFalse);
