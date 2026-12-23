@@ -130,7 +130,8 @@ class _BrowserScreenState extends State<BrowserScreen>
     });
   }
 
-  Future<void> _enterVideoPipForActiveTab() async {
+  Future<bool> _enterVideoPipForActiveTab() async {
+    if (!AppMeta.isAndroid) return false;
     int? vw;
     int? vh;
     try {
@@ -162,6 +163,7 @@ class _BrowserScreenState extends State<BrowserScreen>
         source: 'if (window.__vidBrowserExitVideoPip) window.__vidBrowserExitVideoPip();',
       );
     }
+    return ok;
   }
 
   @override
