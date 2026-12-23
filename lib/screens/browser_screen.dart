@@ -16,6 +16,7 @@ import '../services/download_manager.dart';
 import '../services/pip_service.dart';
 import '../services/video_sniffer_js.dart';
 import '../services/vpn_service.dart';
+import 'history_cache_screen.dart';
 import 'new_tab_page.dart';
 
 const String kNewTabUrl = 'magic://newtab';
@@ -100,6 +101,8 @@ class _BrowserScreenState extends State<BrowserScreen>
   List<BookmarkItem> _history = [];
   bool _desktopMode = false;
   bool _showFindBar = false;
+  bool _isContextMenuOpen = false;
+  DateTime? _lastContextMenuAt;
   bool _isInPipMode = false;
   double? _fabLeft;
   double? _fabTop;
@@ -745,6 +748,21 @@ class _BrowserScreenState extends State<BrowserScreen>
                 ),
                 ListTile(
                   dense: true,
+                  leading: const Icon(Icons.history_edu_outlined),
+                  title: const Text('History & Cache Details'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => HistoryCacheScreen(
+                          onOpenUrl: (url) => _navigateToInput(url),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                ListTile(
+                  dense: true,
                   leading: const Icon(Icons.video_library_outlined),
                   title: Text(
                     'Detected Videos (${_activeTab.detectedVideos.length})',
@@ -846,6 +864,14 @@ class _BrowserScreenState extends State<BrowserScreen>
     BrowserTabModel tab,
     Map<dynamic, dynamic> data,
   ) async {
+    final now = DateTime.now();
+    if (_isContextMenuOpen) return;
+    if (_lastContextMenuAt != null &&
+        now.difference(_lastContextMenuAt!).inMilliseconds < 450) {
+      return;
+    }
+    _isContextMenuOpen = true;
+    _lastContextMenuAt = now;
     final kind = data['type']?.toString() ?? 'page';
     final href = data['href']?.toString() ?? '';
     final src = data['src']?.toString() ?? '';
@@ -974,13 +1000,19 @@ class _BrowserScreenState extends State<BrowserScreen>
         ),
     ];
 
-    final choice = await showMenu<String>(
-      context: context,
-      position: RelativeRect.fromLTRB(dx, dy, size.width - dx, size.height - dy),
-      elevation: 8,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      items: items,
-    );
+    String? choice;
+    try {
+      choice = await showMenu<String>(
+        context: context,
+        position: RelativeRect.fromLTRB(dx, dy, size.width - dx, size.height - dy),
+        elevation: 8,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        items: items,
+      );
+    } finally {
+      _isContextMenuOpen = false;
+      _lastContextMenuAt = DateTime.now();
+    }
 
     if (choice == null || !mounted) return;
     switch (choice) {
@@ -1285,74 +1317,127 @@ class _BrowserScreenState extends State<BrowserScreen>
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 16,
-                right: 16,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-              ),
-              child: SingleChildScrollView(
+            final estSelected = selectedPreset == null
+                ? video.sourceSizeLabel
+                : selectedPreset!.estimateSizeLabel(video.durationSeconds);
+
+            return SafeArea(
+              top: false,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 16,
+                  right: 16,
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom + 14,
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Choose Video Name & Resolution',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: 'File Name',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                        prefixIcon: Icon(Icons.edit_outlined),
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      'Select Resolution (${video.typeBadge})',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Choose Video Name & Resolution',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(height: 10),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainerHighest
+                                    .withValues(alpha: 0.6),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Format: ${video.typeBadge} • Resolution: ${video.resolutionLabel}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Duration: ${video.durationLabel} • Source Size: ${video.sourceSizeLabel}',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: nameController,
+                              decoration: const InputDecoration(
+                                labelText: 'File Name',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                                prefixIcon: Icon(Icons.edit_outlined),
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Text(
+                              'Select Quality & Estimated Size',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                ChoiceChip(
+                                  label: Text(
+                                    video.height != null
+                                        ? 'Original (${video.height}p • ${video.sourceSizeLabel})'
+                                        : 'Original (${video.sourceSizeLabel})',
+                                  ),
+                                  selected: selectedPreset == null,
+                                  onSelected: (_) =>
+                                      setModalState(() => selectedPreset = null),
+                                ),
+                                ...ResolutionPreset.all.map(
+                                  (preset) => ChoiceChip(
+                                    label: Text(
+                                      '${preset.id} (${preset.estimateSizeLabel(video.durationSeconds)})',
+                                    ),
+                                    selected: selectedPreset?.id == preset.id,
+                                    onSelected: (_) => setModalState(
+                                      () => selectedPreset = preset,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                        ),
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        ChoiceChip(
-                          label: Text(
-                            video.height != null
-                                ? 'Original (${video.height}p)'
-                                : 'Original',
-                          ),
-                          selected: selectedPreset == null,
-                          onSelected: (_) =>
-                              setModalState(() => selectedPreset = null),
-                        ),
-                        ...ResolutionPreset.all.map(
-                          (preset) => ChoiceChip(
-                            label: Text(preset.id),
-                            selected: selectedPreset?.id == preset.id,
-                            onSelected: (_) =>
-                                setModalState(() => selectedPreset = preset),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
                         onPressed: () async {
                           final chosenName = nameController.text.trim();
                           await widget.downloadManager.enqueueDownload(
@@ -1369,8 +1454,8 @@ class _BrowserScreenState extends State<BrowserScreen>
                         icon: const Icon(Icons.download),
                         label: Text(
                           selectedPreset == null
-                              ? 'Download Original'
-                              : 'Download as ${selectedPreset!.id} MP4',
+                              ? 'Download Original ($estSelected)'
+                              : 'Download as ${selectedPreset!.id} MP4 ($estSelected)',
                         ),
                       ),
                     ),
@@ -1393,15 +1478,18 @@ class _BrowserScreenState extends State<BrowserScreen>
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       showDragHandle: true,
-      builder: (ctx) => DraggableScrollableSheet(
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: DraggableScrollableSheet(
         initialChildSize: 0.55,
         minChildSize: 0.35,
         maxChildSize: 0.9,
         expand: false,
         builder: (_, scrollController) {
           return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1488,7 +1576,7 @@ class _BrowserScreenState extends State<BrowserScreen>
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 subtitle: Text(
-                                  '${v.typeBadge} • ${v.resolutionLabel} • ${v.durationLabel}',
+                                  '${v.typeBadge} • ${v.resolutionLabel} • ${v.durationLabel} • ${v.sourceSizeLabel}',
                                   style: const TextStyle(fontSize: 12),
                                 ),
                                 trailing: FilledButton.icon(
@@ -1508,6 +1596,7 @@ class _BrowserScreenState extends State<BrowserScreen>
             ),
           );
         },
+      ),
       ),
     );
   }

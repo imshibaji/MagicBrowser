@@ -17,6 +17,12 @@ const String kContextMenuUserScript = r'''
 
   document.addEventListener('contextmenu', function(e) {
     try {
+      const now = Date.now();
+      if (window.__vbLastCtxAt && (now - window.__vbLastCtxAt) < 350) {
+        e.preventDefault();
+        return;
+      }
+      window.__vbLastCtxAt = now;
       const target = e.target;
       if (!target) return;
       const link = target.closest && target.closest('a[href]');

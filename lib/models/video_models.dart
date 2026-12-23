@@ -52,6 +52,33 @@ class DetectedVideo {
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
+  int? get contentLengthBytes {
+    final raw = contentLength?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    final pureInt = int.tryParse(raw.replaceAll(',', ''));
+    if (pureInt != null && pureInt > 0) return pureInt;
+    final match = RegExp(r'([0-9]+(?:\.[0-9]+)?)\s*(GB|MB|KB|B)', caseSensitive: false)
+        .firstMatch(raw);
+    if (match == null) return null;
+    final val = double.tryParse(match.group(1)!) ?? 0;
+    final unit = match.group(2)!.toUpperCase();
+    final mult = switch (unit) {
+      'GB' => 1024 * 1024 * 1024,
+      'MB' => 1024 * 1024,
+      'KB' => 1024,
+      _ => 1,
+    };
+    return (val * mult).round();
+  }
+
+  String get sourceSizeLabel {
+    final bytes = contentLengthBytes;
+    if (bytes != null && bytes > 0) return formatBytesCompact(bytes);
+    final raw = contentLength?.trim();
+    if (raw != null && raw.isNotEmpty) return raw;
+    return 'Adaptive / Unknown';
+  }
+
   String get typeBadge {
     final base = switch (streamType) {
       StreamType.hls => 'HLS (.m3u8)',
@@ -60,6 +87,16 @@ class DetectedVideo {
     };
     return isDrmProtected ? '$base • DRM' : base;
   }
+}
+
+String formatBytesCompact(int bytes) {
+  if (bytes <= 0) return '0 B';
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
 }
 
 class ResolutionPreset {
@@ -78,6 +115,22 @@ class ResolutionPreset {
     required this.audioBitrateKbps,
     required this.defaultCrf,
   });
+
+  int get totalBitrateKbps => defaultVideoBitrateKbps + audioBitrateKbps;
+
+  /// Estimates output file size in bytes for a given duration in seconds.
+  int? estimateFileSizeBytes(double? durationSeconds) {
+    if (durationSeconds == null || durationSeconds <= 0) return null;
+    // bytes = (kbps * 1000 / 8) * durationSeconds * 1.03 container overhead
+    return ((totalBitrateKbps * 125.0) * durationSeconds * 1.03).round();
+  }
+
+  String estimateSizeLabel(double? durationSeconds) {
+    final est = estimateFileSizeBytes(durationSeconds);
+    if (est != null && est > 0) return '~${formatBytesCompact(est)}';
+    final perMinMb = ((totalBitrateKbps * 125.0 * 60.0) / (1024 * 1024));
+    return '~${perMinMb.toStringAsFixed(1)} MB/min';
+  }
 
   static const List<ResolutionPreset> all = [
     ResolutionPreset(

@@ -7,6 +7,7 @@ import '../services/auto_update_service.dart';
 import '../services/browser_settings_service.dart';
 import '../services/browser_storage_service.dart';
 import '../services/vpn_service.dart';
+import 'history_cache_screen.dart';
 import 'vpn_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
@@ -266,6 +267,23 @@ class SettingsScreen extends StatelessWidget {
               ),
               const Divider(),
               const _SectionHeader('Data & Storage'),
+              ListTile(
+                leading: const Icon(Icons.history_edu_outlined),
+                title: const Text('Browse History & Cache Details'),
+                subtitle: const Text(
+                  'View visited sites, storage breakdown, and clear cache',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => HistoryCacheScreen(
+                        onDataCleared: onDataCleared,
+                      ),
+                    ),
+                  );
+                },
+              ),
               ListTile(
                 leading: const Icon(
                   Icons.delete_sweep_outlined,
