@@ -83,6 +83,7 @@ class _BrowserScreenState extends State<BrowserScreen>
   List<BookmarkItem> _history = [];
   bool _desktopMode = false;
   bool _showFindBar = false;
+  bool _isInPipMode = false;
   int _findMatches = 0;
   int _findActiveMatch = 0;
 
@@ -118,14 +119,63 @@ class _BrowserScreenState extends State<BrowserScreen>
     _activeTabIndex = 0;
     _loadSavedData();
     widget.settings.addListener(_onSettingsChanged);
+    PipService.listenToPipChanges((inPip) async {
+      if (!mounted) return;
+      setState(() => _isInPipMode = inPip);
+      if (!inPip) {
+        await _activeTab.controller?.evaluateJavascript(
+          source: 'if (window.__vidBrowserExitVideoPip) window.__vidBrowserExitVideoPip();',
+        );
+      }
+    });
+  }
+
+  Future<void> _enterVideoPipForActiveTab() async {
+    int? vw;
+    int? vh;
+    try {
+      final result = await _activeTab.controller?.evaluateJavascript(
+        source:
+            'window.__vidBrowserEnterVideoPip ? window.__vidBrowserEnterVideoPip() : null;',
+      );
+      if (result is Map) {
+        vw = (result['width'] as num?)?.toInt();
+        vh = (result['height'] as num?)?.toInt();
+      }
+    } catch (_) {}
+
+    // Fallback to detected video metadata if JS returned nothing
+    if ((vw == null || vh == null) && _activeTab.detectedVideos.isNotEmpty) {
+      final first = _activeTab.detectedVideos.values.first;
+      vw = first.width;
+      vh = first.height;
+    }
+
+    if (mounted) setState(() => _isInPipMode = true);
+    final ok = await PipService.enterNativePip(
+      videoWidth: vw ?? 16,
+      videoHeight: vh ?? 9,
+    );
+    if (!ok && mounted) {
+      setState(() => _isInPipMode = false);
+      await _activeTab.controller?.evaluateJavascript(
+        source: 'if (window.__vidBrowserExitVideoPip) window.__vidBrowserExitVideoPip();',
+      );
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.inactive &&
         widget.settings.autoPipOnMinimize &&
-        _activeTab.detectedVideos.isNotEmpty) {
-      PipService.enterNativePip();
+        _activeTab.detectedVideos.isNotEmpty &&
+        !_isInPipMode) {
+      _enterVideoPipForActiveTab();
+    } else if (state == AppLifecycleState.resumed && _isInPipMode) {
+      if (mounted) setState(() => _isInPipMode = false);
+      _activeTab.controller?.evaluateJavascript(
+        source: 'if (window.__vidBrowserExitVideoPip) window.__vidBrowserExitVideoPip();',
+      );
     }
   }
 
@@ -290,7 +340,7 @@ class _BrowserScreenState extends State<BrowserScreen>
   }
 
   Future<void> _triggerPipMode() async {
-    final nativeEntered = await PipService.enterNativePip();
+    final nativeEntered = await _enterVideoPipForActiveTab();
     if (nativeEntered) return;
 
     final res = await _activeTab.controller?.evaluateJavascript(
@@ -431,25 +481,53 @@ class _BrowserScreenState extends State<BrowserScreen>
     Map<dynamic, dynamic> data,
   ) async {
     final url = data['url']?.toString() ?? '';
-    if (url.isEmpty || tab.detectedVideos.containsKey(url)) return;
+    if (url.isEmpty) return;
+
+    final incomingW = (data['width'] as num?)?.toInt();
+    final incomingH = (data['height'] as num?)?.toInt();
+    final existing = tab.detectedVideos[url];
+    if (existing != null) {
+      final needsSizeUpdate = (incomingW != null && incomingW > 0) &&
+          (existing.width == null || existing.width == 0);
+      if (!needsSizeUpdate) return;
+    }
 
     final streamTypeRaw = data['streamType']?.toString() ?? 'direct';
     final StreamType streamType = streamTypeRaw == 'hls'
         ? StreamType.hls
         : (streamTypeRaw == 'dash' ? StreamType.dash : StreamType.direct);
 
-    String cookieHeader = '';
+    final cookieMap = <String, String>{};
     try {
-      final cookies = await CookieManager.instance().getCookies(
-        url: WebUri(url),
-      );
-      cookieHeader = cookies.map((c) => '${c.name}=${c.value}').join('; ');
+      final videoCookies =
+          await CookieManager.instance().getCookies(url: WebUri(url));
+      for (final c in videoCookies) {
+        cookieMap[c.name] = c.value;
+      }
+      if (tab.url.startsWith('http')) {
+        final pageCookies =
+            await CookieManager.instance().getCookies(url: WebUri(tab.url));
+        for (final c in pageCookies) {
+          cookieMap.putIfAbsent(c.name, () => c.value);
+        }
+      }
+    } catch (_) {}
+    final cookieHeader =
+        cookieMap.entries.map((e) => '${e.key}=${e.value}').join('; ');
+
+    String origin = '';
+    try {
+      final pageUri = Uri.parse(tab.url);
+      if (pageUri.hasScheme && pageUri.host.isNotEmpty) {
+        origin = '${pageUri.scheme}://${pageUri.host}';
+      }
     } catch (_) {}
 
     final headers = <String, String>{
       'User-Agent':
           _desktopMode ? AppMeta.userAgentDesktop : AppMeta.userAgentMobile,
-      'Referer': tab.url,
+      if (tab.url.startsWith('http')) 'Referer': tab.url,
+      if (origin.isNotEmpty) 'Origin': origin,
       if (cookieHeader.isNotEmpty) 'Cookie': cookieHeader,
     };
 
@@ -980,6 +1058,9 @@ class _BrowserScreenState extends State<BrowserScreen>
   }
 
   void _showDetectedVideosSheet() {
+    _activeTab.controller?.evaluateJavascript(
+      source: 'if (window.__vidBrowserScanNow) window.__vidBrowserScanNow();',
+    );
     final list = _activeTab.detectedVideos.values.toList().reversed.toList();
 
     showModalBottomSheet(
@@ -1504,6 +1585,9 @@ class _BrowserScreenState extends State<BrowserScreen>
     final videoCount = tab.detectedVideos.length;
 
     return SafeArea(
+      top: true,
+      left: true,
+      right: true,
       bottom: false,
       child: Container(
         color: barBg,
@@ -1614,6 +1698,9 @@ class _BrowserScreenState extends State<BrowserScreen>
 
     return SafeArea(
       top: false,
+      left: true,
+      right: true,
+      bottom: true,
       child: Container(
         height: 50,
         decoration: BoxDecoration(
@@ -1625,7 +1712,7 @@ class _BrowserScreenState extends State<BrowserScreen>
           ),
         ),
         child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
           children: [
             IconButton(
               tooltip: 'Back',
@@ -1828,6 +1915,22 @@ class _BrowserScreenState extends State<BrowserScreen>
           });
         }
       },
+      onDownloadStartRequest: (controller, downloadStartRequest) async {
+        final dUrl = downloadStartRequest.url.toString();
+        final lower = dUrl.toLowerCase();
+        if (lower.startsWith('http')) {
+          await _registerDetectedVideo(t, {
+            'url': dUrl,
+            'title': downloadStartRequest.suggestedFilename ?? t.title,
+            'pageUrl': t.url,
+            'streamType': lower.contains('.m3u8')
+                ? 'hls'
+                : (lower.contains('.mpd') ? 'dash' : 'direct'),
+            'mimeType': downloadStartRequest.mimeType ?? 'video/mp4',
+          });
+          if (mounted) _showDetectedVideosSheet();
+        }
+      },
       onProgressChanged: (_, progress) {
         if (!mounted) return;
         setState(() => t.progress = progress / 100);
@@ -1926,72 +2029,12 @@ class _BrowserScreenState extends State<BrowserScreen>
         final detectedCount = tab.isNewTab ? 0 : tab.detectedVideos.length;
 
         return Scaffold(
-          floatingActionButton: detectedCount > 0
-              ? Padding(
-                  padding: EdgeInsets.only(bottom: isDesktop ? 16 : 56),
-                  child: AnimatedScale(
-                    scale: 1.0,
-                    duration: const Duration(milliseconds: 220),
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Material(
-                          color: const Color(0xFFFF3B30),
-                          shape: const CircleBorder(),
-                          elevation: 6,
-                          shadowColor: Colors.black54,
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: _showDetectedVideosSheet,
-                            child: const SizedBox(
-                              width: 56,
-                              height: 56,
-                              child: Icon(
-                                Icons.download_rounded,
-                                color: Colors.white,
-                                size: 30,
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (detectedCount > 1)
-                          Positioned(
-                            right: -2,
-                            top: -2,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black87,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: Colors.white,
-                                  width: 1.5,
-                                ),
-                              ),
-                              child: Text(
-                                '$detectedCount',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                )
-              : null,
           body: Column(
             children: [
-              if (isDesktop)
-                _buildDesktopChrome(context, tab)
-              else
-                _buildMobileTopBar(context, tab),
+              if (!_isInPipMode)
+                (isDesktop
+                    ? _buildDesktopChrome(context, tab)
+                    : _buildMobileTopBar(context, tab)),
               if (_showFindBar)
                 Material(
                   elevation: 2,
@@ -2048,14 +2091,86 @@ class _BrowserScreenState extends State<BrowserScreen>
                   ),
                 ),
               Expanded(
-                child: IndexedStack(
-                  index: _activeTabIndex,
-                  children: _tabs
-                      .map((t) => _buildTabContent(t, isDesktop))
-                      .toList(),
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: IndexedStack(
+                        index: _activeTabIndex,
+                        children: _tabs
+                            .map((t) => _buildTabContent(t, isDesktop))
+                            .toList(),
+                      ),
+                    ),
+                    if (detectedCount > 0 && !_isInPipMode)
+                      Positioned(
+                        right: 0,
+                        bottom: 0,
+                        child: SafeArea(
+                          top: false,
+                          left: false,
+                          bottom: isDesktop,
+                          minimum: const EdgeInsets.all(14),
+                          child: AnimatedScale(
+                            scale: 1.0,
+                            duration: const Duration(milliseconds: 220),
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Material(
+                                  color: const Color(0xFFFF3B30),
+                                  shape: const CircleBorder(),
+                                  elevation: 6,
+                                  shadowColor: Colors.black54,
+                                  child: InkWell(
+                                    customBorder: const CircleBorder(),
+                                    onTap: _showDetectedVideosSheet,
+                                    child: const SizedBox(
+                                      width: 52,
+                                      height: 52,
+                                      child: Icon(
+                                        Icons.download_rounded,
+                                        color: Colors.white,
+                                        size: 28,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (detectedCount > 1)
+                                  Positioned(
+                                    right: -2,
+                                    top: -2,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.black87,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: Colors.white,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        '$detectedCount',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              if (!isDesktop) _buildMobileBottomBar(context, tab),
+              if (!isDesktop && !_isInPipMode) _buildMobileBottomBar(context, tab),
             ],
           ),
         );

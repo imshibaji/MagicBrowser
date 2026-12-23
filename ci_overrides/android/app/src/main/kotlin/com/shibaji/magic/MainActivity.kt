@@ -3,6 +3,7 @@ package com.shibaji.magic
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.VpnService
 import android.os.Build
 import android.util.Rational
@@ -14,31 +15,49 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
-    private val pipChannel = "com.vidbrowser/pip"
+    private val pipChannelName = "com.vidbrowser/pip"
     private val updaterChannel = "com.shibaji.magic/updater"
     private val vpnChannel = "com.shibaji.magic/vpn"
     private val vpnPrepareRequestCode = 9042
     private var pendingVpnPrepareResult: MethodChannel.Result? = null
+    private var pipMethodChannel: MethodChannel? = null
+
+    /**
+     * Clamps the aspect ratio into Android's allowed PiP range [0.42, 2.39]
+     * so portrait, square, widescreen, and ultrawide videos never crash PiP.
+     */
+    private fun safePipAspectRatio(rawW: Int, rawH: Int): Rational {
+        var w = if (rawW > 0) rawW else 16
+        var h = if (rawH > 0) rawH else 9
+        val ratio = w.toDouble() / h.toDouble()
+        return when {
+            ratio < 0.42 -> Rational(42, 100)
+            ratio > 2.39 -> Rational(239, 100)
+            else -> Rational(w, h)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, pipChannel)
-            .setMethodCallHandler { call, result ->
-                if (call.method == "enterPip") {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        val params = PictureInPictureParams.Builder()
-                            .setAspectRatio(Rational(16, 9))
-                            .build()
-                        val entered = enterPictureInPictureMode(params)
-                        result.success(entered)
-                    } else {
-                        result.success(false)
-                    }
+        pipMethodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, pipChannelName)
+        pipMethodChannel?.setMethodCallHandler { call, result ->
+            if (call.method == "enterPip") {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val w = call.argument<Int>("width") ?: 16
+                    val h = call.argument<Int>("height") ?: 9
+                    val params = PictureInPictureParams.Builder()
+                        .setAspectRatio(safePipAspectRatio(w, h))
+                        .build()
+                    val entered = enterPictureInPictureMode(params)
+                    result.success(entered)
                 } else {
-                    result.notImplemented()
+                    result.success(false)
                 }
+            } else {
+                result.notImplemented()
             }
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannel)
             .setMethodCallHandler { call, result ->
@@ -144,6 +163,14 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipMethodChannel?.invokeMethod("onPipModeChanged", isInPictureInPictureMode)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

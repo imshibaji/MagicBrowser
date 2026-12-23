@@ -1,11 +1,13 @@
 /// JavaScript injected into InAppWebView to detect playable non-DRM videos
-/// across Android, iOS, Windows, macOS, and Linux.
+/// across Android, iOS, Windows, macOS, and Linux, AND to isolate the active
+/// video player during Android Picture-in-Picture (PiP).
 ///
 /// Observes:
-///  1. HTML5 `<video>` and `<source>` tags (including dynamically added nodes)
-///  2. `window.fetch` and `XMLHttpRequest` requests matching video MIME/ext
-///  3. `performance.getEntriesByType('resource')` for streams loaded early
-///  4. Same-origin `<iframe>` video elements
+///  1. HTML5 `<video>`, `<source>`, lazy `data-src`/`data-video` attributes
+///  2. `<meta property="og:video*">` & direct `<a href="*.mp4|webm|m3u8">` links
+///  3. `window.fetch` and `XMLHttpRequest` requests matching video MIME/ext
+///  4. `performance.getEntriesByType('resource')` for streams loaded early
+///  5. Same-origin `<iframe>` video elements
 ///
 /// Intentionally skips `blob:` / EME DRM-protected streams (Widevine/FairPlay).
 const String kVideoSnifferUserScript = r'''
@@ -13,7 +15,7 @@ const String kVideoSnifferUserScript = r'''
   if (window.__vidBrowserSnifferInstalled) return;
   window.__vidBrowserSnifferInstalled = true;
 
-  const seenUrls = new Set();
+  const reportedMeta = new Map();
   const videoExtRegex = /\.(mp4|webm|mkv|mov|m4v|m3u8|mpd)(\?.*|#.*)?$/i;
 
   function guessStreamType(url, mime) {
@@ -24,6 +26,15 @@ const String kVideoSnifferUserScript = r'''
     return 'direct';
   }
 
+  function resolveUrl(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    try {
+      return new URL(raw, window.location.href).href;
+    } catch (e) {
+      return raw;
+    }
+  }
+
   function isValidUrl(url) {
     if (!url || typeof url !== 'string') return false;
     if (url.startsWith('blob:') || url.startsWith('data:')) return false;
@@ -31,53 +42,104 @@ const String kVideoSnifferUserScript = r'''
   }
 
   function reportVideo(payload) {
-    if (!isValidUrl(payload.url)) return;
-    if (seenUrls.has(payload.url)) return;
-    seenUrls.add(payload.url);
+    const resolved = resolveUrl(payload.url);
+    if (!isValidUrl(resolved)) return;
+    payload.url = resolved;
+
+    const prev = reportedMeta.get(resolved);
+    const hasNewSize = payload.width && payload.height && (!prev || !prev.width || !prev.height);
+    if (prev && !hasNewSize) return;
+    reportedMeta.set(resolved, {
+      width: payload.width || (prev && prev.width) || 0,
+      height: payload.height || (prev && prev.height) || 0,
+    });
 
     try {
       if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
         window.flutter_inappwebview.callHandler('onVideoDetected', payload);
       }
-    } catch (e) {
-      // Ignore bridge race errors
-    }
+    } catch (e) {}
   }
 
   function scanVideoElement(video) {
     try {
-      // Skip DRM-encrypted elements
       if (video.mediaKeys) return;
-
-      const src = video.currentSrc || video.src;
       const baseTitle = document.title || 'Web Video';
-      if (isValidUrl(src)) {
-        reportVideo({
-          url: src,
-          title: baseTitle,
-          pageUrl: window.location.href,
-          streamType: guessStreamType(src, ''),
-          mimeType: src.toLowerCase().includes('.webm') ? 'video/webm' : 'video/mp4',
-          width: video.videoWidth || null,
-          height: video.videoHeight || null,
-          duration: isFinite(video.duration) ? video.duration : null,
-          poster: video.poster || null,
-        });
-      }
+      const w = video.videoWidth || null;
+      const h = video.videoHeight || null;
+      const dur = isFinite(video.duration) ? video.duration : null;
+      const poster = video.poster ? resolveUrl(video.poster) : null;
 
-      const sources = video.querySelectorAll('source');
-      sources.forEach((s) => {
-        if (isValidUrl(s.src)) {
+      const candidates = [
+        video.currentSrc,
+        video.src,
+        video.getAttribute('data-src'),
+        video.getAttribute('data-video'),
+        video.getAttribute('data-video-url'),
+      ];
+      candidates.forEach((raw) => {
+        const u = resolveUrl(raw);
+        if (isValidUrl(u)) {
           reportVideo({
-            url: s.src,
+            url: u,
             title: baseTitle,
             pageUrl: window.location.href,
-            streamType: guessStreamType(s.src, s.type),
+            streamType: guessStreamType(u, ''),
+            mimeType: u.toLowerCase().includes('.webm') ? 'video/webm' : 'video/mp4',
+            width: w,
+            height: h,
+            duration: dur,
+            poster: poster,
+          });
+        }
+      });
+
+      video.querySelectorAll('source').forEach((s) => {
+        const u = resolveUrl(s.src || s.getAttribute('data-src'));
+        if (isValidUrl(u)) {
+          reportVideo({
+            url: u,
+            title: baseTitle,
+            pageUrl: window.location.href,
+            streamType: guessStreamType(u, s.type),
             mimeType: s.type || 'video/mp4',
-            width: video.videoWidth || null,
-            height: video.videoHeight || null,
-            duration: isFinite(video.duration) ? video.duration : null,
-            poster: video.poster || null,
+            width: w,
+            height: h,
+            duration: dur,
+            poster: poster,
+          });
+        }
+      });
+    } catch (e) {}
+  }
+
+  function scanMetaAndLinks(doc) {
+    try {
+      const baseTitle = document.title || 'Web Video';
+      doc.querySelectorAll(
+        'meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]'
+      ).forEach((m) => {
+        const u = resolveUrl(m.getAttribute('content'));
+        if (isValidUrl(u) && videoExtRegex.test(u)) {
+          reportVideo({
+            url: u,
+            title: baseTitle,
+            pageUrl: window.location.href,
+            streamType: guessStreamType(u, ''),
+            mimeType: 'video/mp4',
+          });
+        }
+      });
+
+      doc.querySelectorAll('a[href]').forEach((a) => {
+        const href = resolveUrl(a.getAttribute('href'));
+        if (isValidUrl(href) && videoExtRegex.test(href)) {
+          reportVideo({
+            url: href,
+            title: (a.textContent && a.textContent.trim()) || baseTitle,
+            pageUrl: window.location.href,
+            streamType: guessStreamType(href, ''),
+            mimeType: href.toLowerCase().includes('.webm') ? 'video/webm' : 'video/mp4',
           });
         }
       });
@@ -88,12 +150,11 @@ const String kVideoSnifferUserScript = r'''
     try {
       if (!doc || !doc.querySelectorAll) return;
       doc.querySelectorAll('video').forEach(scanVideoElement);
+      scanMetaAndLinks(doc);
       doc.querySelectorAll('iframe').forEach((frame) => {
         try {
           if (frame.contentDocument) scanDocument(frame.contentDocument);
-        } catch (e) {
-          // Cross-origin iframe ignored safely
-        }
+        } catch (e) {}
       });
     } catch (e) {}
   }
@@ -104,7 +165,7 @@ const String kVideoSnifferUserScript = r'''
       const entries = performance.getEntriesByType('resource');
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
-        const rUrl = entry && entry.name;
+        const rUrl = resolveUrl(entry && entry.name);
         if (isValidUrl(rUrl) && videoExtRegex.test(rUrl)) {
           reportVideo({
             url: rUrl,
@@ -123,14 +184,99 @@ const String kVideoSnifferUserScript = r'''
     scanPerformanceResources();
   }
 
-  // Listen to playback & metadata events (capture phase)
-  ['loadedmetadata', 'loadeddata', 'canplay', 'play', 'playing'].forEach((evt) => {
+  // Expose manual re-scan for Flutter Download button
+  window.__vidBrowserScanNow = function() {
+    scanAll();
+    return reportedMeta.size;
+  };
+
+  // Find active / largest visible <video> player & isolate it for Android PiP
+  function findActiveVideo() {
+    const videos = Array.from(document.querySelectorAll('video'));
+    if (!videos.length) return null;
+    // Prefer actively playing video with non-zero dimensions
+    const playing = videos.filter((v) => !v.paused && !v.ended && v.readyState >= 2);
+    const pool = playing.length ? playing : videos;
+    let best = pool[0];
+    let bestArea = 0;
+    for (const v of pool) {
+      const rect = v.getBoundingClientRect();
+      const area = rect.width * rect.height;
+      if (area >= bestArea) {
+        bestArea = area;
+        best = v;
+      }
+    }
+    return best;
+  }
+
+  window.__vidBrowserGetActiveVideo = function() {
+    const v = findActiveVideo();
+    if (!v) return null;
+    const rect = v.getBoundingClientRect();
+    const w = v.videoWidth || Math.round(rect.width) || 16;
+    const h = v.videoHeight || Math.round(rect.height) || 9;
+    return {
+      width: w,
+      height: h,
+      isPlaying: !v.paused && !v.ended,
+      src: v.currentSrc || v.src || '',
+    };
+  };
+
+  window.__vidBrowserEnterVideoPip = function() {
+    const v = findActiveVideo();
+    if (!v) return null;
+    if (window.__vbPipSavedStyle) {
+      window.__vidBrowserExitVideoPip();
+    }
+    window.__vbPipVideoEl = v;
+    window.__vbPipSavedStyle = v.getAttribute('style') || '';
+    window.__vbPipSavedOverflow = document.documentElement.style.overflow || '';
+    window.__vbPipSavedBodyOverflow = document.body ? (document.body.style.overflow || '') : '';
+    document.documentElement.style.overflow = 'hidden';
+    if (document.body) document.body.style.overflow = 'hidden';
+    v.setAttribute(
+      'style',
+      'position:fixed !important; top:0 !important; left:0 !important; ' +
+      'width:100vw !important; height:100vh !important; ' +
+      'max-width:none !important; max-height:none !important; ' +
+      'margin:0 !important; padding:0 !important; ' +
+      'object-fit:contain !important; background:#000 !important; ' +
+      'z-index:2147483647 !important;'
+    );
+    const rect = v.getBoundingClientRect();
+    return {
+      width: v.videoWidth || Math.round(rect.width) || 16,
+      height: v.videoHeight || Math.round(rect.height) || 9,
+    };
+  };
+
+  window.__vidBrowserExitVideoPip = function() {
+    try {
+      const v = window.__vbPipVideoEl;
+      if (v) {
+        if (window.__vbPipSavedStyle) {
+          v.setAttribute('style', window.__vbPipSavedStyle);
+        } else {
+          v.removeAttribute('style');
+        }
+      }
+      document.documentElement.style.overflow = window.__vbPipSavedOverflow || '';
+      if (document.body) {
+        document.body.style.overflow = window.__vbPipSavedBodyOverflow || '';
+      }
+    } catch (e) {}
+    window.__vbPipVideoEl = null;
+    window.__vbPipSavedStyle = null;
+  };
+
+  ['loadedmetadata', 'loadeddata', 'canplay', 'play', 'playing', 'resize'].forEach((evt) => {
     document.addEventListener(evt, (e) => {
       if (e.target && e.target.tagName === 'VIDEO') scanVideoElement(e.target);
     }, true);
   });
 
-  // Observe dynamically injected <video> tags
   const observer = new MutationObserver(() => scanDocument(document));
   if (document.documentElement) {
     observer.observe(document.documentElement, { childList: true, subtree: true });
@@ -143,7 +289,6 @@ const String kVideoSnifferUserScript = r'''
     });
   }
 
-  // Hook fetch()
   const origFetch = window.fetch;
   if (origFetch) {
     window.fetch = async function(...args) {
@@ -152,7 +297,7 @@ const String kVideoSnifferUserScript = r'''
         const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || res.url;
         const ct = (res.headers && res.headers.get('content-type')) || '';
         const cl = (res.headers && res.headers.get('content-length')) || null;
-        if (isValidUrl(reqUrl) && (videoExtRegex.test(reqUrl) || ct.startsWith('video/') || ct.includes('mpegurl') || ct.includes('dash+xml'))) {
+        if (isValidUrl(resolveUrl(reqUrl)) && (videoExtRegex.test(reqUrl) || ct.startsWith('video/') || ct.includes('mpegurl') || ct.includes('dash+xml'))) {
           reportVideo({
             url: reqUrl,
             title: document.title || 'Web Video',
@@ -167,14 +312,13 @@ const String kVideoSnifferUserScript = r'''
     };
   }
 
-  // Hook XMLHttpRequest
   const origOpen = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function(method, url, ...rest) {
     try {
       this.__vbUrl = url;
       this.addEventListener('readystatechange', function() {
         if (this.readyState === 2) {
-          const fullUrl = this.responseURL || this.__vbUrl;
+          const fullUrl = resolveUrl(this.responseURL || this.__vbUrl);
           const ct = this.getResponseHeader('content-type') || '';
           const cl = this.getResponseHeader('content-length') || null;
           if (isValidUrl(fullUrl) && (videoExtRegex.test(fullUrl) || ct.startsWith('video/') || ct.includes('mpegurl') || ct.includes('dash+xml'))) {

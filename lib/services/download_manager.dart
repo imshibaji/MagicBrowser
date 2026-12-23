@@ -111,12 +111,23 @@ class DownloadManager extends ChangeNotifier {
     final cancelToken = CancelToken();
     _dioCancelTokens[task.id] = cancelToken;
 
-    try {
+    final reqHeaders = <String, String>{
+      'Accept': '*/*',
+      'Accept-Encoding': 'identity',
+      ...task.video.headers,
+    };
+
+    Future<void> runDio(Map<String, String> headers) async {
       await _dio.download(
         task.video.url,
         task.outputPath,
         cancelToken: cancelToken,
-        options: Options(headers: task.video.headers),
+        options: Options(
+          headers: headers,
+          followRedirects: true,
+          maxRedirects: 8,
+          validateStatus: (code) => code != null && code >= 200 && code < 400,
+        ),
         onReceiveProgress: (received, total) {
           task.bytesDownloaded = received;
           task.totalBytes = total > 0 ? total : 0;
@@ -132,6 +143,33 @@ class DownloadManager extends ChangeNotifier {
           notifyListeners();
         },
       );
+    }
+
+    try {
+      try {
+        await runDio(reqHeaders);
+      } on DioException catch (e) {
+        // Retry once without Referer/Origin if CDN rejects hotlink headers with 403
+        if (!CancelToken.isCancel(e) && e.response?.statusCode == 403) {
+          final fallbackHeaders = <String, String>{
+            'Accept': '*/*',
+            if (reqHeaders['User-Agent'] != null)
+              'User-Agent': reqHeaders['User-Agent']!,
+          };
+          await runDio(fallbackHeaders);
+        } else {
+          rethrow;
+        }
+      }
+
+      final f = File(task.outputPath);
+      if (!await f.exists() || await f.length() == 0) {
+        task.status = TaskStatus.failed;
+        task.statusMessage = 'Downloaded file was empty (link may require login or DRM)';
+        _dioCancelTokens.remove(task.id);
+        notifyListeners();
+        return;
+      }
 
       _dioCancelTokens.remove(task.id);
       await _finalizeOrConvert(task, finalOutputPath);
@@ -170,7 +208,9 @@ class DownloadManager extends ChangeNotifier {
         : '';
 
     final cmd =
-        '$headerArg-i "${task.video.url}" -c copy -bsf:a aac_adtstoasc -y "${task.outputPath}"';
+        '-reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 $headerArg'
+        '-i "${task.video.url}" -c copy -bsf:a aac_adtstoasc -movflags +faststart '
+        '-y "${task.outputPath}"';
 
     final session = await FFmpegKit.executeAsync(
       cmd,
