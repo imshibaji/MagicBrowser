@@ -37,6 +37,8 @@ class BrowserTabModel {
   int? playingVideoHeight;
   InAppWebViewController? controller;
   final Map<String, DetectedVideo> detectedVideos = {};
+  bool hasDrmProtectedVideo = false;
+  String? drmVideoTitle;
 
   BrowserTabModel({
     required this.id,
@@ -55,6 +57,12 @@ class BrowserTabModel {
   });
 
   bool get isNewTab => url == kNewTabUrl || url.isEmpty;
+
+  void clearDetected() {
+    detectedVideos.clear();
+    hasDrmProtectedVideo = false;
+    drmVideoTitle = null;
+  }
 }
 
 class BrowserScreen extends StatefulWidget {
@@ -182,13 +190,15 @@ class _BrowserScreenState extends State<BrowserScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if ((state == AppLifecycleState.inactive ||
-            state == AppLifecycleState.paused) &&
-        widget.settings.backgroundPlayEnabled) {
-      _activeTab.controller?.evaluateJavascript(
-        source:
-            'if (window.__vbResumeBackgroundMedia) window.__vbResumeBackgroundMedia();',
-      );
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      _persistNormalTabs();
+      if (widget.settings.backgroundPlayEnabled) {
+        _activeTab.controller?.evaluateJavascript(
+          source:
+              'if (window.__vbResumeBackgroundMedia) window.__vbResumeBackgroundMedia();',
+        );
+      }
     }
     if (state == AppLifecycleState.inactive &&
         widget.settings.autoPipOnMinimize &&
@@ -233,6 +243,12 @@ class _BrowserScreenState extends State<BrowserScreen>
       useHybridComposition: AppMeta.isAndroid,
       incognito: isIncognito,
       cacheEnabled: !isIncognito,
+      clearCache: isIncognito,
+      cacheMode:
+          isIncognito ? CacheMode.LOAD_NO_CACHE : CacheMode.LOAD_DEFAULT,
+      domStorageEnabled: !isIncognito,
+      databaseEnabled: !isIncognito,
+      thirdPartyCookiesEnabled: !isIncognito,
       saveFormData: !isIncognito,
       userAgent:
           _desktopMode ? AppMeta.userAgentDesktop : AppMeta.userAgentMobile,
@@ -249,6 +265,57 @@ class _BrowserScreenState extends State<BrowserScreen>
 
   void _syncUrlController(BrowserTabModel tab) {
     _urlController.text = tab.isNewTab ? '' : tab.url;
+  }
+
+  Future<void> _persistNormalTabs() async {
+    final normalTabs = <SavedTabItem>[];
+    int activeNormalIndex = 0;
+    for (int i = 0; i < _tabs.length; i++) {
+      final t = _tabs[i];
+      if (t.isIncognito) continue;
+      if (i == _activeTabIndex) {
+        activeNormalIndex = normalTabs.length;
+      }
+      normalTabs.add(
+        SavedTabItem(
+          id: t.id,
+          url: t.url,
+          title: t.title,
+          groupName: t.groupName,
+        ),
+      );
+    }
+    if (normalTabs.isEmpty) {
+      await _storage.saveOpenTabs(
+        [
+          SavedTabItem(
+            id: DateTime.now().microsecondsSinceEpoch.toString(),
+            url: kNewTabUrl,
+            title: 'New tab',
+          ),
+        ],
+        0,
+      );
+      return;
+    }
+    await _storage.saveOpenTabs(
+      normalTabs,
+      activeNormalIndex.clamp(0, normalTabs.length - 1),
+    );
+  }
+
+  Future<void> _wipePrivateTabData(BrowserTabModel tab) async {
+    if (!tab.isIncognito) return;
+    tab.clearDetected();
+    tab.isVideoPlaying = false;
+    tab.playingVideoWidth = null;
+    tab.playingVideoHeight = null;
+    try {
+      await tab.controller?.evaluateJavascript(
+        source:
+            'try { localStorage.clear(); sessionStorage.clear(); } catch (e) {}',
+      );
+    } catch (_) {}
   }
 
   void _createNewTab({
@@ -270,9 +337,16 @@ class _BrowserScreenState extends State<BrowserScreen>
       _activeTabIndex = _tabs.length - 1;
       _syncUrlController(tab);
     });
+    if (!isIncognito) {
+      _persistNormalTabs();
+    }
   }
 
   void _closeTab(int index) {
+    final closing = _tabs[index];
+    if (closing.isIncognito) {
+      _wipePrivateTabData(closing);
+    }
     if (_tabs.length == 1) {
       final replacement = BrowserTabModel(
         id: DateTime.now().microsecondsSinceEpoch.toString(),
@@ -285,6 +359,7 @@ class _BrowserScreenState extends State<BrowserScreen>
         _activeTabIndex = 0;
         _syncUrlController(replacement);
       });
+      _persistNormalTabs();
       return;
     }
     setState(() {
@@ -294,6 +369,7 @@ class _BrowserScreenState extends State<BrowserScreen>
       }
       _syncUrlController(_activeTab);
     });
+    _persistNormalTabs();
   }
 
   void _selectTab(int index) {
@@ -301,15 +377,38 @@ class _BrowserScreenState extends State<BrowserScreen>
       _activeTabIndex = index;
       _syncUrlController(_activeTab);
     });
+    _persistNormalTabs();
   }
 
   Future<void> _loadSavedData() async {
     final bm = await _storage.loadBookmarks();
     final hi = await _storage.loadHistory();
+    final session = await _storage.loadOpenTabs();
     if (!mounted) return;
     setState(() {
       _bookmarks = bm;
       _history = hi;
+      if (session != null && session.tabs.isNotEmpty) {
+        _tabs
+          ..clear()
+          ..addAll(
+            session.tabs.map((s) {
+              final isWeb = s.url != kNewTabUrl && s.url.isNotEmpty;
+              return BrowserTabModel(
+                id: s.id,
+                isIncognito: false,
+                url: isWeb ? s.url : kNewTabUrl,
+                title: s.title.isNotEmpty ? s.title : 'New tab',
+                progress: isWeb ? 0.1 : 1.0,
+                nightMode: widget.settings.nightModeWebDefault,
+                hasLoadedWebView: isWeb,
+                groupName: s.groupName,
+              );
+            }),
+          );
+        _activeTabIndex = session.activeIndex.clamp(0, _tabs.length - 1);
+        _syncUrlController(_activeTab);
+      }
     });
   }
 
@@ -322,7 +421,7 @@ class _BrowserScreenState extends State<BrowserScreen>
         _activeTab.url = kNewTabUrl;
         _activeTab.title = _activeTab.isIncognito ? 'Private tab' : 'New tab';
         _activeTab.progress = 1.0;
-        _activeTab.detectedVideos.clear();
+        _activeTab.clearDetected();
         _syncUrlController(_activeTab);
       });
       return;
@@ -349,7 +448,7 @@ class _BrowserScreenState extends State<BrowserScreen>
       tab.url = urlStr;
       tab.progress = 0.1;
       tab.loadError = null;
-      tab.detectedVideos.clear();
+      tab.clearDetected();
       tab.hasLoadedWebView = true;
       _urlController.text = urlStr;
     });
@@ -579,6 +678,7 @@ class _BrowserScreenState extends State<BrowserScreen>
       posterUrl: data['poster']?.toString(),
       contentLength: data['contentLength']?.toString(),
       headers: headers,
+      isDrmProtected: data['isDrm'] == true,
     );
 
     if (!mounted) return;
@@ -1252,7 +1352,7 @@ class _BrowserScreenState extends State<BrowserScreen>
                     ),
                     TextButton.icon(
                       onPressed: () {
-                        setState(() => _activeTab.detectedVideos.clear());
+                        setState(() => _activeTab.clearDetected());
                         Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.clear_all, size: 18),
@@ -1264,6 +1364,32 @@ class _BrowserScreenState extends State<BrowserScreen>
                   'Tracks direct MP4/WebM and non-DRM HLS (.m3u8) / DASH (.mpd) streams. DRM-protected streams are skipped.',
                   style: TextStyle(fontSize: 12, color: Colors.grey),
                 ),
+                if (_activeTab.hasDrmProtectedVideo) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.orange.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.orange),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.lock, size: 18, color: Colors.orange),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Protected (DRM) video detected'
+                            '${_activeTab.drmVideoTitle != null ? ': ${_activeTab.drmVideoTitle}' : ''}. '
+                            'It plays in the browser but cannot be downloaded as a plain file — '
+                            'use the provider\'s official offline/download option if available.',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Expanded(
                   child: list.isEmpty
@@ -1981,6 +2107,27 @@ class _BrowserScreenState extends State<BrowserScreen>
           },
         );
         controller.addJavaScriptHandler(
+          handlerName: 'onDrmDetected',
+          callback: (args) {
+            if (args.isNotEmpty && args.first is Map && mounted && !t.hasDrmProtectedVideo) {
+              final m = args.first as Map;
+              setState(() {
+                t.hasDrmProtectedVideo = true;
+                t.drmVideoTitle = m['title']?.toString();
+              });
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: const Text(
+                    'Protected (DRM) video — it can play here but cannot be downloaded as a plain file. Use the site\'s official download/offline option if it offers one.',
+                  ),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+            return null;
+          },
+        );
+        controller.addJavaScriptHandler(
           handlerName: 'onVideoPlaybackChanged',
           callback: (args) {
             if (args.isNotEmpty && args.first is Map && mounted) {
@@ -2058,7 +2205,7 @@ class _BrowserScreenState extends State<BrowserScreen>
           t.url = url.toString();
           t.loadError = null;
           if (t == _activeTab) _syncUrlController(t);
-          t.detectedVideos.clear();
+          t.clearDetected();
           t.isVideoPlaying = false;
           t.playingVideoWidth = null;
           t.playingVideoHeight = null;
@@ -2067,6 +2214,7 @@ class _BrowserScreenState extends State<BrowserScreen>
       onTitleChanged: (controller, title) {
         if (title != null && title.trim().isNotEmpty && mounted) {
           setState(() => t.title = title.trim());
+          if (!t.isIncognito) _persistNormalTabs();
         }
       },
       onLoadStop: (controller, url) async {
@@ -2093,8 +2241,9 @@ class _BrowserScreenState extends State<BrowserScreen>
             setState(() => t.blockedAds += numRemoved);
           }
         }
-        if (url != null) {
+        if (url != null && !t.isIncognito) {
           await _recordHistory(t, t.title, url.toString());
+          await _persistNormalTabs();
         }
       },
       onReceivedError: (controller, request, error) {

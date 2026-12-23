@@ -95,6 +95,14 @@ class DownloadManager extends ChangeNotifier {
     _tasks.insert(0, task);
     notifyListeners();
 
+    if (video.isDrmProtected) {
+      task.status = TaskStatus.failed;
+      task.statusMessage =
+          'Protected (DRM) stream — download unavailable. Use the provider\'s official offline option.';
+      notifyListeners();
+      return task;
+    }
+
     if (video.streamType == StreamType.hls ||
         video.streamType == StreamType.dash) {
       unawaited(_downloadAdaptiveStream(task, finalOutputPath: outputPath));
@@ -234,6 +242,31 @@ class DownloadManager extends ChangeNotifier {
   }) async {
     task.statusMessage = 'Downloading & remuxing stream...';
     notifyListeners();
+
+    // Preflight: fail fast (instead of a corrupt/empty file) when the
+    // manifest itself declares encryption. Detection only — no decryption.
+    try {
+      final manifestRes = await _dio.get<String>(
+        task.video.url,
+        options: Options(
+          headers: task.video.headers,
+          responseType: ResponseType.plain,
+        ),
+      );
+      final manifest = (manifestRes.data ?? '').toLowerCase();
+      final hlsEncrypted = manifest.contains('#ext-x-key') &&
+          !manifest.contains('method=none');
+      final dashProtected = manifest.contains('<contentprotection');
+      if (manifest.isNotEmpty && (hlsEncrypted || dashProtected)) {
+        task.status = TaskStatus.failed;
+        task.statusMessage =
+            'Protected (DRM/encrypted) stream — download unavailable. Use the provider\'s official offline option.';
+        notifyListeners();
+        return;
+      }
+    } catch (_) {
+      // Manifest not readable (e.g. needs the WebView session) — let FFmpeg try.
+    }
 
     final headerBuffer = StringBuffer();
     task.video.headers.forEach((k, v) {

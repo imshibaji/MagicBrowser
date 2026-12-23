@@ -13,6 +13,7 @@ class DetectedVideo {
   final String? contentLength;
   final Map<String, String> headers;
   final DateTime detectedAt;
+  final bool isDrmProtected;
 
   DetectedVideo({
     required this.url,
@@ -26,6 +27,7 @@ class DetectedVideo {
     this.posterUrl,
     this.contentLength,
     this.headers = const {},
+    this.isDrmProtected = false,
     DateTime? detectedAt,
   }) : detectedAt = detectedAt ?? DateTime.now();
 
@@ -51,14 +53,12 @@ class DetectedVideo {
   }
 
   String get typeBadge {
-    switch (streamType) {
-      case StreamType.hls:
-        return 'HLS (.m3u8)';
-      case StreamType.dash:
-        return 'DASH (.mpd)';
-      case StreamType.direct:
-        return mimeType.split('/').last.toUpperCase();
-    }
+    final base = switch (streamType) {
+      StreamType.hls => 'HLS (.m3u8)',
+      StreamType.dash => 'DASH (.mpd)',
+      StreamType.direct => mimeType.split('/').last.toUpperCase(),
+    };
+    return isDrmProtected ? '$base • DRM' : base;
   }
 }
 

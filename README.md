@@ -108,6 +108,7 @@ Full step-by-step instructions are in [`DEVELOPER_GUIDE.md`](DEVELOPER_GUIDE.md)
 
 | Version | Highlights |
 | :--- | :--- |
+| `v1.0.29` | Added **Normal Tab Session Restore & Caching** (all non-private tabs restore their last visited URL, title, group, and active tab on relaunch) while enforcing **zero cache, zero storage, zero history, and automatic wipe on close** for all Private tabs. |
 | `v1.0.28` | Restricted **PiP strictly to actively playing videos** (disabled on normal webpages and paused videos) with a live `onVideoPlaybackChanged` bridge and pure black backdrop isolating only the playing video frame. |
 | `v1.0.27` | Fixed **0.1 MB corrupted video downloads** (auto-sniffs `#EXTM3U` HLS playlists and routes to FFmpeg, rejects HTML/login pages), upgraded **YouTube background play** (`AT_DOCUMENT_START` injection + auto-pause guard + resume hook), added **right-click / long-press context menu** (New Tab, Private Tab, New Window, New Tab Group, Download Video, Copy Link), and made the floating red **Download button draggable** anywhere inside SafeArea. |
 | `v1.0.26` | Fixed single-quoted string newline escapes (`\r\n` / `\n`) inside `lib/services/auto_update_service.dart` that caused the macOS/desktop Dart snapshot compile error. |

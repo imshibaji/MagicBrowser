@@ -9,14 +9,31 @@
 ///  4. `performance.getEntriesByType('resource')` for streams loaded early
 ///  5. Same-origin `<iframe>` video elements
 ///
-/// Intentionally skips `blob:` / EME DRM-protected streams (Widevine/FairPlay).
+/// Intentionally skips `blob:` / EME DRM-protected streams (Widevine/FairPlay)
+/// and reports them once via `onDrmDetected` so the UI can explain, instead
+/// of silently hiding them, that they cannot be downloaded as plain files.
 const String kVideoSnifferUserScript = r'''
 (function() {
   if (window.__vidBrowserSnifferInstalled) return;
   window.__vidBrowserSnifferInstalled = true;
 
   const reportedMeta = new Map();
+  let drmReported = false;
   const videoExtRegex = /\.(mp4|webm|mkv|mov|m4v|m3u8|mpd)(\?.*|#.*)?$/i;
+
+  function reportDrm(video) {
+    if (drmReported) return;
+    drmReported = true;
+    try {
+      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+        window.flutter_inappwebview.callHandler('onDrmDetected', {
+          title: document.title || 'Protected video',
+          pageUrl: window.location.href,
+          isPlaying: !video.paused,
+        });
+      }
+    } catch (e) {}
+  }
 
   function guessStreamType(url, mime) {
     const u = (url || '').toLowerCase();
@@ -63,7 +80,7 @@ const String kVideoSnifferUserScript = r'''
 
   function scanVideoElement(video) {
     try {
-      if (video.mediaKeys) return;
+      if (video.mediaKeys) { reportDrm(video); return; }
       const baseTitle = document.title || 'Web Video';
       const w = video.videoWidth || null;
       const h = video.videoHeight || null;

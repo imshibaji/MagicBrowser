@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -33,6 +34,9 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
   String? _error;
   double _playbackRate = 1.0;
   InAppWebViewController? _controller;
+  Timer? _positionTimer;
+  double _positionSeconds = 0;
+  double _durationSeconds = 0;
 
   String _mimeForPath(String path) {
     final lower = path.toLowerCase();
@@ -142,6 +146,46 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
     }
   }
 
+  void _startPositionPolling() {
+    _positionTimer?.cancel();
+    _positionTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
+      final result = await _controller?.evaluateJavascript(
+        source:
+            '(() => { const v = document.getElementById("player"); return v ? {t: v.currentTime || 0, d: isFinite(v.duration) ? v.duration : 0} : null; })()',
+      );
+      if (!mounted || result is! Map) return;
+      final t = (result['t'] as num?)?.toDouble() ?? 0;
+      final d = (result['d'] as num?)?.toDouble() ?? 0;
+      if (t != _positionSeconds || d != _durationSeconds) {
+        setState(() {
+          _positionSeconds = t;
+          _durationSeconds = d;
+        });
+      }
+    });
+  }
+
+  Future<void> _seekTo(double seconds) async {
+    final target = _durationSeconds > 0
+        ? seconds.clamp(0.0, _durationSeconds)
+        : seconds.clamp(0.0, double.infinity);
+    setState(() => _positionSeconds = target.toDouble());
+    await _controller?.evaluateJavascript(
+      source:
+          'const v = document.getElementById("player"); if (v) v.currentTime = ${target.toDouble()};',
+    );
+  }
+
+  String _formatTime(double seconds) {
+    final total = seconds.round().clamp(0, 1 << 62);
+    final h = total ~/ 3600;
+    final m = (total % 3600) ~/ 60;
+    final s = total % 60;
+    final mm = m.toString().padLeft(2, '0');
+    final ss = s.toString().padLeft(2, '0');
+    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
+  }
+
   Future<void> _setSpeed(double rate) async {
     setState(() => _playbackRate = rate);
     await _controller?.evaluateJavascript(
@@ -152,6 +196,7 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
 
   @override
   void dispose() {
+    _positionTimer?.cancel();
     _server?.close(force: true);
     super.dispose();
   }
@@ -231,7 +276,10 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
                           mediaPlaybackRequiresUserGesture: false,
                           allowsInlineMediaPlayback: true,
                         ),
-                        onWebViewCreated: (c) => _controller = c,
+                        onWebViewCreated: (c) {
+                          _controller = c;
+                          _startPositionPolling();
+                        },
                       ),
           ),
           Container(
@@ -248,6 +296,48 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11, color: Colors.white54),
                   ),
+                  if (_durationSeconds > 0) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Back 10 seconds',
+                          icon: const Icon(Icons.replay_10,
+                              color: Colors.white, size: 26),
+                          onPressed: () =>
+                              _seekTo(_positionSeconds - 10),
+                        ),
+                        Text(
+                          _formatTime(_positionSeconds),
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 12),
+                        ),
+                        Expanded(
+                          child: Slider(
+                            value: _positionSeconds
+                                .clamp(0.0, _durationSeconds)
+                                .toDouble(),
+                            max: _durationSeconds,
+                            onChanged: (v) =>
+                                setState(() => _positionSeconds = v),
+                            onChangeEnd: _seekTo,
+                          ),
+                        ),
+                        Text(
+                          _formatTime(_durationSeconds),
+                          style: const TextStyle(
+                              color: Colors.white70, fontSize: 12),
+                        ),
+                        IconButton(
+                          tooltip: 'Forward 10 seconds',
+                          icon: const Icon(Icons.forward_10,
+                              color: Colors.white, size: 26),
+                          onPressed: () =>
+                              _seekTo(_positionSeconds + 10),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
