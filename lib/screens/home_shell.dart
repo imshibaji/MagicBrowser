@@ -17,7 +17,11 @@ class HomeShell extends StatefulWidget {
   final BrowserSettingsService settings;
   final VpnService vpnService;
 
-  const HomeShell({super.key, required this.settings, required this.vpnService});
+  const HomeShell({
+    super.key,
+    required this.settings,
+    required this.vpnService,
+  });
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -42,16 +46,23 @@ class _HomeShellState extends State<HomeShell> {
     _showUpdateDialog(update);
   }
 
-  void _showUpdateDialog(UpdateInfo info) {
-    double progress = 0;
+  Future<void> _showUpdateDialog(UpdateInfo info) async {
+    String? downloadedPath = await _updater.findExistingDownload(info);
+    if (!mounted) return;
+
+    double progress = downloadedPath != null ? 1.0 : 0;
     bool downloading = false;
-    String statusText = '';
+    bool installing = false;
+    String statusText = downloadedPath != null
+        ? 'Downloaded locally and ready to install.'
+        : '';
 
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
+          final hasLocalFile = downloadedPath != null;
           return AlertDialog(
             title: Text('Update Available: ${info.tagName}'),
             content: SingleChildScrollView(
@@ -72,8 +83,19 @@ class _HomeShellState extends State<HomeShell> {
                   ),
                   if (downloading) ...[
                     const SizedBox(height: 12),
-                    LinearProgressIndicator(value: progress > 0 ? progress : null),
-                    const SizedBox(height: 6),
+                    LinearProgressIndicator(
+                      value: progress > 0 ? progress : null,
+                    ),
+                  ],
+                  if (hasLocalFile) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      'Saved at:\n$downloadedPath',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
                   ],
                   if (statusText.isNotEmpty) ...[
                     const SizedBox(height: 8),
@@ -85,7 +107,8 @@ class _HomeShellState extends State<HomeShell> {
                         fontSize: 12,
                         color: statusText.toLowerCase().contains('failed') ||
                                 statusText.toLowerCase().contains('dropped') ||
-                                statusText.toLowerCase().contains('error')
+                                statusText.toLowerCase().contains('error') ||
+                                statusText.toLowerCase().contains('enable ')
                             ? Colors.orange
                             : Colors.green,
                       ),
@@ -96,10 +119,25 @@ class _HomeShellState extends State<HomeShell> {
             ),
             actions: [
               TextButton(
-                onPressed: downloading ? null : () => Navigator.pop(ctx),
+                onPressed: (downloading || installing)
+                    ? null
+                    : () => Navigator.pop(ctx),
                 child: const Text('Later'),
               ),
-              if (info.assetDownloadUrl != null)
+              if (hasLocalFile)
+                TextButton.icon(
+                  onPressed: (downloading || installing)
+                      ? null
+                      : () async {
+                          final msg =
+                              await _updater.revealUpdateFile(downloadedPath!);
+                          if (!ctx.mounted) return;
+                          setDialogState(() => statusText = msg);
+                        },
+                  icon: const Icon(Icons.folder_open, size: 17),
+                  label: const Text('Open Folder'),
+                ),
+              if (!hasLocalFile && info.assetDownloadUrl != null)
                 FilledButton.icon(
                   onPressed: downloading
                       ? null
@@ -117,6 +155,7 @@ class _HomeShellState extends State<HomeShell> {
                                 statusText = msg;
                               }),
                             );
+                            if (!ctx.mounted) return;
                             if (path == null) {
                               setDialogState(() {
                                 downloading = false;
@@ -127,11 +166,10 @@ class _HomeShellState extends State<HomeShell> {
                             }
                             setDialogState(() {
                               downloading = false;
-                              statusText = 'Installing & restarting...';
+                              downloadedPath = path;
+                              statusText =
+                                  'Downloaded locally! Tap Install Update to upgrade.';
                             });
-                            final msg = await _updater.installAndRestart(path);
-                            if (!ctx.mounted) return;
-                            setDialogState(() => statusText = msg);
                           } catch (e) {
                             if (!ctx.mounted) return;
                             setDialogState(() {
@@ -141,8 +179,28 @@ class _HomeShellState extends State<HomeShell> {
                             });
                           }
                         },
+                  icon: const Icon(Icons.download_rounded, size: 18),
+                  label: const Text('Download Update'),
+                ),
+              if (hasLocalFile)
+                FilledButton.icon(
+                  onPressed: installing
+                      ? null
+                      : () async {
+                          setDialogState(() {
+                            installing = true;
+                            statusText = 'Launching installer...';
+                          });
+                          final msg = await _updater
+                              .installAndRestart(downloadedPath!);
+                          if (!ctx.mounted) return;
+                          setDialogState(() {
+                            installing = false;
+                            statusText = msg;
+                          });
+                        },
                   icon: const Icon(Icons.system_update, size: 18),
-                  label: const Text('Update & Restart'),
+                  label: const Text('Install Update'),
                 ),
             ],
           );

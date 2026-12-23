@@ -31,7 +31,6 @@ class BrowserTabModel {
   bool nightMode;
   bool hasLoadedWebView;
   String? loadError;
-  String? groupName;
   bool isVideoPlaying;
   int? playingVideoWidth;
   int? playingVideoHeight;
@@ -50,7 +49,6 @@ class BrowserTabModel {
     this.readerMode = false,
     this.nightMode = false,
     this.hasLoadedWebView = false,
-    this.groupName,
     this.isVideoPlaying = false,
     this.playingVideoWidth,
     this.playingVideoHeight,
@@ -105,7 +103,6 @@ class _BrowserScreenState extends State<BrowserScreen>
   bool _isInPipMode = false;
   double? _fabLeft;
   double? _fabTop;
-  int _groupCounter = 1;
   int _findMatches = 0;
   int _findActiveMatch = 0;
 
@@ -281,7 +278,6 @@ class _BrowserScreenState extends State<BrowserScreen>
           id: t.id,
           url: t.url,
           title: t.title,
-          groupName: t.groupName,
         ),
       );
     }
@@ -402,7 +398,6 @@ class _BrowserScreenState extends State<BrowserScreen>
                 progress: isWeb ? 0.1 : 1.0,
                 nightMode: widget.settings.nightModeWebDefault,
                 hasLoadedWebView: isWeb,
-                groupName: s.groupName,
               );
             }),
           );
@@ -847,133 +842,202 @@ class _BrowserScreenState extends State<BrowserScreen>
     );
   }
 
-  void _showContextMenuSheet(BrowserTabModel tab, Map<dynamic, dynamic> data) {
+  Future<void> _showContextMenuSheet(
+    BrowserTabModel tab,
+    Map<dynamic, dynamic> data,
+  ) async {
     final kind = data['type']?.toString() ?? 'page';
     final href = data['href']?.toString() ?? '';
     final src = data['src']?.toString() ?? '';
     final targetUrl = href.isNotEmpty ? href : (src.isNotEmpty ? src : tab.url);
     final label = data['text']?.toString().trim() ?? '';
+    final hasLinkOrMedia = href.isNotEmpty || src.isNotEmpty;
 
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
+    final size = overlay?.size ?? MediaQuery.sizeOf(context);
+    final rawX = (data['x'] as num?)?.toDouble();
+    final rawY = (data['y'] as num?)?.toDouble();
+    final dx = (rawX != null && rawX > 0)
+        ? rawX.clamp(8.0, (size.width - 230).clamp(8.0, size.width))
+        : (size.width / 2 - 110).clamp(8.0, size.width);
+    final topOffset = AppMeta.isDesktopPlatform ? 96.0 : 68.0;
+    final dy = (rawY != null && rawY > 0)
+        ? (rawY + topOffset).clamp(topOffset, (size.height - 260).clamp(topOffset, size.height))
+        : (size.height / 2 - 100).clamp(topOffset, size.height);
+
+    final items = <PopupMenuEntry<String>>[
+      if (hasLinkOrMedia) ...[
+        const PopupMenuItem(
+          value: 'new_tab',
+          height: 36,
+          child: Row(
+            children: [
+              Icon(Icons.tab, size: 17),
+              SizedBox(width: 10),
+              Text('Open link in new tab', style: TextStyle(fontSize: 13)),
+            ],
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'new_private_tab',
+          height: 36,
+          child: Row(
+            children: [
+              Icon(Icons.privacy_tip_outlined, size: 17),
+              SizedBox(width: 10),
+              Text('Open link in private tab', style: TextStyle(fontSize: 13)),
+            ],
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'new_window',
+          height: 36,
+          child: Row(
+            children: [
+              Icon(Icons.open_in_new, size: 17),
+              SizedBox(width: 10),
+              Text('Open link in new window', style: TextStyle(fontSize: 13)),
+            ],
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'copy_link',
+          height: 36,
+          child: Row(
+            children: [
+              Icon(Icons.copy, size: 17),
+              SizedBox(width: 10),
+              Text('Copy link address', style: TextStyle(fontSize: 13)),
+            ],
+          ),
+        ),
+      ],
+      if (kind == 'video' || (src.isNotEmpty && kind != 'image')) ...[
+        if (hasLinkOrMedia) const PopupMenuDivider(height: 8),
+        const PopupMenuItem(
+          value: 'download_video',
+          height: 36,
+          child: Row(
+            children: [
+              Icon(Icons.download_rounded, size: 18, color: Color(0xFFFF3B30)),
+              SizedBox(width: 10),
+              Text('Download video', style: TextStyle(fontSize: 13)),
+            ],
+          ),
+        ),
+      ],
+      if (hasLinkOrMedia) const PopupMenuDivider(height: 8),
+      const PopupMenuItem(
+        value: 'back',
+        height: 36,
+        child: Row(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(
-                label.isNotEmpty ? label : targetUrl,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-              ),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.tab),
-              title: const Text('Open in New Tab'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _createNewTab(
-                  isIncognito: tab.isIncognito,
-                  initialUrl: targetUrl,
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.privacy_tip_outlined),
-              title: const Text('Open in New Private Tab'),
-              onTap: () {
-                Navigator.pop(ctx);
-                _createNewTab(
-                  isIncognito: true,
-                  initialUrl: targetUrl,
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.open_in_new),
-              title: const Text('Open in New Window'),
-              onTap: () async {
-                Navigator.pop(ctx);
-                if (AppMeta.isDesktopPlatform) {
-                  try {
-                    await Process.start(
-                      Platform.resolvedExecutable,
-                      [],
-                      mode: ProcessStartMode.detached,
-                    );
-                    return;
-                  } catch (_) {}
-                }
-                _createNewTab(
-                  isIncognito: tab.isIncognito,
-                  initialUrl: targetUrl,
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.workspaces_outline),
-              title: const Text('Open in New Tab Group'),
-              onTap: () {
-                Navigator.pop(ctx);
-                final gName = 'Group ${_groupCounter++}';
-                _createNewTab(
-                  isIncognito: tab.isIncognito,
-                  initialUrl: targetUrl,
-                );
-                setState(() => _activeTab.groupName = gName);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Opened in $gName'),
-                    duration: const Duration(seconds: 2),
-                  ),
-                );
-              },
-            ),
-            if (kind == 'video' || src.isNotEmpty)
-              ListTile(
-                leading: const Icon(Icons.download_rounded, color: Color(0xFFFF3B30)),
-                title: const Text('Download Video'),
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  if (src.startsWith('http')) {
-                    final lower = src.toLowerCase();
-                    await _registerDetectedVideo(tab, {
-                      'url': src,
-                      'title': label.isNotEmpty ? label : tab.title,
-                      'pageUrl': tab.url,
-                      'streamType': lower.contains('.m3u8')
-                          ? 'hls'
-                          : (lower.contains('.mpd') ? 'dash' : 'direct'),
-                      'mimeType': lower.contains('.webm') ? 'video/webm' : 'video/mp4',
-                    });
-                  }
-                  if (mounted) _showDetectedVideosSheet();
-                },
-              ),
-            ListTile(
-              leading: const Icon(Icons.copy),
-              title: const Text('Copy Link Address'),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await Clipboard.setData(ClipboardData(text: targetUrl));
-                if (!mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Link copied'),
-                    duration: Duration(seconds: 2),
-                  ),
-                );
-              },
-            ),
+            Icon(Icons.arrow_back, size: 17),
+            SizedBox(width: 10),
+            Text('Back', style: TextStyle(fontSize: 13)),
           ],
         ),
       ),
+      const PopupMenuItem(
+        value: 'forward',
+        height: 36,
+        child: Row(
+          children: [
+            Icon(Icons.arrow_forward, size: 17),
+            SizedBox(width: 10),
+            Text('Forward', style: TextStyle(fontSize: 13)),
+          ],
+        ),
+      ),
+      const PopupMenuItem(
+        value: 'reload',
+        height: 36,
+        child: Row(
+          children: [
+            Icon(Icons.refresh, size: 17),
+            SizedBox(width: 10),
+            Text('Reload', style: TextStyle(fontSize: 13)),
+          ],
+        ),
+      ),
+      if (!hasLinkOrMedia)
+        const PopupMenuItem(
+          value: 'copy_link',
+          height: 36,
+          child: Row(
+            children: [
+              Icon(Icons.copy, size: 17),
+              SizedBox(width: 10),
+              Text('Copy page URL', style: TextStyle(fontSize: 13)),
+            ],
+          ),
+        ),
+    ];
+
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(dx, dy, size.width - dx, size.height - dy),
+      elevation: 8,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      items: items,
     );
+
+    if (choice == null || !mounted) return;
+    switch (choice) {
+      case 'new_tab':
+        _createNewTab(isIncognito: tab.isIncognito, initialUrl: targetUrl);
+        break;
+      case 'new_private_tab':
+        _createNewTab(isIncognito: true, initialUrl: targetUrl);
+        break;
+      case 'new_window':
+        if (AppMeta.isDesktopPlatform) {
+          try {
+            await Process.start(
+              Platform.resolvedExecutable,
+              [],
+              mode: ProcessStartMode.detached,
+            );
+            return;
+          } catch (_) {}
+        }
+        _createNewTab(isIncognito: tab.isIncognito, initialUrl: targetUrl);
+        break;
+      case 'download_video':
+        if (src.startsWith('http')) {
+          final lower = src.toLowerCase();
+          await _registerDetectedVideo(tab, {
+            'url': src,
+            'title': label.isNotEmpty ? label : tab.title,
+            'pageUrl': tab.url,
+            'streamType': lower.contains('.m3u8')
+                ? 'hls'
+                : (lower.contains('.mpd') ? 'dash' : 'direct'),
+            'mimeType': lower.contains('.webm') ? 'video/webm' : 'video/mp4',
+          });
+        }
+        if (mounted) _showDetectedVideosSheet();
+        break;
+      case 'copy_link':
+        await Clipboard.setData(ClipboardData(text: targetUrl));
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Link copied'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+        break;
+      case 'back':
+        await tab.controller?.goBack();
+        break;
+      case 'forward':
+        await tab.controller?.goForward();
+        break;
+      case 'reload':
+        await tab.controller?.reload();
+        break;
+    }
   }
 
   void _showShieldsPanel() {

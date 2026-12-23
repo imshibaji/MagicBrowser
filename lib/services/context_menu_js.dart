@@ -1,6 +1,6 @@
 /// Intercepts right-click (`contextmenu`) events on desktop & webview pages
-/// so Magic Browser can show a native context menu with Open in New Tab,
-/// Open in New Private Tab, Open in New Window, Open in New Group, and Download Video.
+/// and reports exact pointer coordinates so Magic Browser can show a compact,
+/// native browser-style context menu anchored at the click position.
 const String kContextMenuUserScript = r'''
 (function() {
   if (window.__vbContextMenuInstalled) return;
@@ -29,7 +29,7 @@ const String kContextMenuUserScript = r'''
       const text = (link && link.textContent ? link.textContent.trim() : '') || document.title || '';
 
       let kind = 'page';
-      if (video && (videoSrc || true)) kind = 'video';
+      if (video) kind = 'video';
       else if (href) kind = 'link';
       else if (imgSrc) kind = 'image';
 
@@ -41,6 +41,8 @@ const String kContextMenuUserScript = r'''
           src: videoSrc || imgSrc,
           text: text.slice(0, 120),
           pageUrl: window.location.href,
+          x: e.clientX || 0,
+          y: e.clientY || 0,
         });
       }
     } catch (err) {}

@@ -32,20 +32,17 @@ class SavedTabItem {
   final String id;
   final String url;
   final String title;
-  final String? groupName;
 
   const SavedTabItem({
     required this.id,
     required this.url,
     required this.title,
-    this.groupName,
   });
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'url': url,
         'title': title,
-        if (groupName != null && groupName!.isNotEmpty) 'groupName': groupName,
       };
 
   factory SavedTabItem.fromJson(Map<String, dynamic> json) => SavedTabItem(
@@ -53,7 +50,6 @@ class SavedTabItem {
             DateTime.now().microsecondsSinceEpoch.toString(),
         url: json['url']?.toString() ?? 'magic://newtab',
         title: json['title']?.toString() ?? 'New tab',
-        groupName: json['groupName']?.toString(),
       );
 }
 

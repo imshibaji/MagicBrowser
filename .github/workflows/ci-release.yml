@@ -82,6 +82,106 @@ jobs:
           dart run flutter_launcher_icons -f flutter_launcher_icons_android.yaml
           rm -f flutter_launcher_icons_android.yaml
 
+      - name: Configure Android Release Signing (android_key_store_base64)
+        env:
+          KEYSTORE_B64: ${{ secrets.android_key_store_base64 || secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::warning::Secret android_key_store_base64 is not set. Falling back to debug signing (in-app updates may show 'package conflicts' across CI runs)."
+            exit 0
+          fi
+
+          MISSING=""
+          [ -z "$KEYSTORE_PASSWORD" ] && MISSING="$MISSING ANDROID_KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && MISSING="$MISSING ANDROID_KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && MISSING="$MISSING ANDROID_KEY_PASSWORD"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required Android signing secret(s):$MISSING"
+            exit 1
+          fi
+
+          echo "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > android/app/upload-keystore.jks
+          test -s android/app/upload-keystore.jks
+
+          cat <<EOF > android/key.properties
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
+          storeFile=upload-keystore.jks
+          EOF
+
+          python3 - << 'PY'
+          from pathlib import Path
+          import re
+
+          gradle_path = Path("android/app/build.gradle.kts")
+          text = gradle_path.read_text(encoding="utf-8")
+
+          imports = (
+              "import java.util.Properties\n"
+              "import java.io.FileInputStream\n\n"
+          )
+          props_loader = (
+              "val keystoreProperties = Properties()\n"
+              "val keystorePropertiesFile = rootProject.file(\"key.properties\")\n"
+              "if (keystorePropertiesFile.exists()) {\n"
+              "    FileInputStream(keystorePropertiesFile).use { keystoreProperties.load(it) }\n"
+              "}\n\n"
+          )
+
+          if "import java.util.Properties" not in text:
+              text = imports + text
+
+          if "keystorePropertiesFile" not in text:
+              text, pc = re.subn(r"(\nandroid\s*\{)", "\n" + props_loader + "android {", text, count=1)
+              assert pc == 1, "Could not locate android {} block in android/app/build.gradle.kts"
+
+          signing_cfg = """    signingConfigs {
+              create("release") {
+                  val storeFilePath = keystoreProperties.getProperty("storeFile")
+                  if (!storeFilePath.isNullOrBlank()) {
+                      storeFile = file(storeFilePath)
+                      storePassword = keystoreProperties.getProperty("storePassword")
+                      keyAlias = keystoreProperties.getProperty("keyAlias")
+                      keyPassword = keystoreProperties.getProperty("keyPassword")
+                  }
+              }
+          }
+
+          """
+
+          if 'create("release")' not in text:
+              text, count = re.subn(r"(\n\s*buildTypes\s*\{)", "\n" + signing_cfg + "    buildTypes {", text, count=1)
+              assert count == 1, "Could not locate buildTypes block in android/app/build.gradle.kts"
+
+          text, rep_count = re.subn(
+              r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+              'signingConfig = signingConfigs.getByName("release")',
+              text,
+          )
+          if rep_count == 0 and 'signingConfigs.getByName("release")' not in text:
+              text, added = re.subn(
+                  r'(buildTypes\s*\{[\s\S]*?getByName\("release"\)\s*\{)',
+                  r'\1\n            signingConfig = signingConfigs.getByName("release")',
+                  text,
+                  count=1,
+              )
+              if added == 0:
+                  text, added = re.subn(
+                      r'(buildTypes\s*\{[\s\S]*?\brelease\s*\{)',
+                      r'\1\n            signingConfig = signingConfigs.getByName("release")',
+                      text,
+                      count=1,
+                  )
+              assert added == 1, "Could not assign release signingConfig in android/app/build.gradle.kts"
+
+          gradle_path.write_text(text, encoding="utf-8")
+          print("Patched android/app/build.gradle.kts with release signingConfig.")
+          PY
+
       - name: Build Android Release APK (with Maven 429 retry)
         run: |
           for i in 1 2 3; do
@@ -100,6 +200,10 @@ jobs:
         with:
           name: MagicBrowser-Android
           path: MagicBrowser-Android-v*.apk
+
+      - name: Cleanup Android signing files
+        if: always()
+        run: rm -f android/app/upload-keystore.jks android/key.properties
 
   build_windows:
     name: Build Windows Desktop
@@ -187,16 +291,51 @@ jobs:
       - name: Build macOS Release
         run: flutter build macos --release
 
-      - name: Package macOS ZIP
+      - name: Sign macOS App (Developer ID if configured, else clean ad-hoc)
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: |
+          APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 2 -name "*.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "::error::No macOS .app bundle found to sign."
+            exit 1
+          fi
+          if [ -n "$MACOS_CERT_P12_BASE64" ] && [ -n "$MACOS_CERT_PASSWORD" ] && [ -n "$MACOS_SIGN_IDENTITY" ]; then
+            KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain-db"
+            CERT_PATH="$RUNNER_TEMP/certificate.p12"
+            echo "$MACOS_CERT_P12_BASE64" | tr -d '\n\r ' | base64 -d > "$CERT_PATH"
+            security create-keychain -p "ci-temp-pass" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "ci-temp-pass" "$KEYCHAIN_PATH"
+            security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "ci-temp-pass" "$KEYCHAIN_PATH"
+            codesign --force --deep --options runtime --timestamp --sign "$MACOS_SIGN_IDENTITY" "$APP_PATH"
+            echo "Signed $APP_PATH with Developer ID: $MACOS_SIGN_IDENTITY"
+          else
+            echo "::warning::MACOS_CERT_P12_BASE64 / MACOS_CERT_PASSWORD / MACOS_SIGN_IDENTITY not set. Applying clean ad-hoc signature."
+            codesign --force --deep --sign - "$APP_PATH" || true
+          fi
+
+      - name: Package macOS ZIP (ditto preserves framework symlinks)
         run: |
           VER=$(grep '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
-          cd build/macos/Build/Products/Release
-          zip -r "$GITHUB_WORKSPACE/MagicBrowser-macOS-v${VER}.zip" "Magic Browser.app" || zip -r "$GITHUB_WORKSPACE/MagicBrowser-macOS-v${VER}.zip" *.app
+          APP_PATH=$(find build/macos/Build/Products/Release -maxdepth 2 -name "*.app" -type d | head -n 1)
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$GITHUB_WORKSPACE/MagicBrowser-macOS-v${VER}.zip"
+          ls -lh "$GITHUB_WORKSPACE/MagicBrowser-macOS-v${VER}.zip"
 
       - uses: actions/upload-artifact@v4
         with:
           name: MagicBrowser-macOS
           path: MagicBrowser-macOS-v*.zip
+
+      - name: Cleanup macOS signing keychain
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/certificate.p12"
 
   build_linux:
     name: Build Linux Desktop
