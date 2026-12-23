@@ -191,9 +191,11 @@ extension _BrowserMenusExt on _BrowserScreenState {
     final kind = data['type']?.toString() ?? 'page';
     final href = data['href']?.toString() ?? '';
     final src = data['src']?.toString() ?? '';
-    final targetUrl = href.isNotEmpty ? href : (src.isNotEmpty ? src : tab.url);
+    final isImage = data['isImage'] == true || kind == 'image' || kind == 'image_link';
+    final hasLink = href.isNotEmpty;
+    final hasImage = isImage && src.isNotEmpty;
     final label = data['text']?.toString().trim() ?? '';
-    final hasLinkOrMedia = href.isNotEmpty || src.isNotEmpty;
+    final hasLinkOrMedia = hasLink || src.isNotEmpty;
 
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
     final size = overlay?.size ?? MediaQuery.sizeOf(context);
@@ -208,7 +210,7 @@ extension _BrowserMenusExt on _BrowserScreenState {
         : (size.height / 2 - 100).clamp(topOffset, size.height);
 
     final items = <PopupMenuEntry<String>>[
-      if (hasLinkOrMedia) ...[
+      if (hasLink) ...[
         const PopupMenuItem(
           value: 'new_tab',
           height: 36,
@@ -250,6 +252,31 @@ extension _BrowserMenusExt on _BrowserScreenState {
               Icon(Icons.copy, size: 17),
               SizedBox(width: 10),
               Text('Copy link address', style: TextStyle(fontSize: 13)),
+            ],
+          ),
+        ),
+      ],
+      if (hasImage) ...[
+        if (hasLink) const PopupMenuDivider(height: 8),
+        const PopupMenuItem(
+          value: 'open_image_new_tab',
+          height: 36,
+          child: Row(
+            children: [
+              Icon(Icons.image_outlined, size: 17),
+              SizedBox(width: 10),
+              Text('Open image in new tab', style: TextStyle(fontSize: 13)),
+            ],
+          ),
+        ),
+        const PopupMenuItem(
+          value: 'copy_image',
+          height: 36,
+          child: Row(
+            children: [
+              Icon(Icons.copy_all_outlined, size: 17),
+              SizedBox(width: 10),
+              Text('Copy image address', style: TextStyle(fontSize: 13)),
             ],
           ),
         ),
@@ -333,10 +360,14 @@ extension _BrowserMenusExt on _BrowserScreenState {
     if (choice == null || !mounted) return;
     switch (choice) {
       case 'new_tab':
-        _createNewTab(isIncognito: tab.isIncognito, initialUrl: targetUrl);
+        if (href.isNotEmpty) {
+          _createNewTab(isIncognito: tab.isIncognito, initialUrl: href);
+        }
         break;
       case 'new_private_tab':
-        _createNewTab(isIncognito: true, initialUrl: targetUrl);
+        if (href.isNotEmpty) {
+          _createNewTab(isIncognito: true, initialUrl: href);
+        }
         break;
       case 'new_window':
         if (AppMeta.isDesktopPlatform) {
@@ -349,7 +380,26 @@ extension _BrowserMenusExt on _BrowserScreenState {
             return;
           } catch (_) {}
         }
-        _createNewTab(isIncognito: tab.isIncognito, initialUrl: targetUrl);
+        if (href.isNotEmpty) {
+          _createNewTab(isIncognito: tab.isIncognito, initialUrl: href);
+        }
+        break;
+      case 'open_image_new_tab':
+        if (src.isNotEmpty) {
+          _createNewTab(isIncognito: tab.isIncognito, initialUrl: src);
+        }
+        break;
+      case 'copy_image':
+        if (src.isNotEmpty) {
+          await Clipboard.setData(ClipboardData(text: src));
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Image address copied'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        }
         break;
       case 'download_video':
         if (src.startsWith('http')) {
@@ -367,7 +417,7 @@ extension _BrowserMenusExt on _BrowserScreenState {
         if (mounted) _showDetectedVideosSheet();
         break;
       case 'copy_link':
-        await Clipboard.setData(ClipboardData(text: targetUrl));
+        await Clipboard.setData(ClipboardData(text: href.isNotEmpty ? href : tab.url));
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -387,143 +437,6 @@ extension _BrowserMenusExt on _BrowserScreenState {
         break;
     }
   }
-
-  void _showShieldsPanel() {
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => AnimatedBuilder(
-        animation: widget.settings,
-        builder: (ctx, _) {
-          final s = widget.settings;
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(
-                      Icons.shield,
-                      color: s.adBlockEnabled
-                          ? const Color(0xFFFF5500)
-                          : Colors.grey,
-                      size: 28,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Magic Shields',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 17,
-                            ),
-                          ),
-                          Text(
-                            '${_activeTab.blockedAds} ads & trackers blocked on this tab',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.grey,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Ads & Trackers Blocking'),
-                  value: s.adBlockEnabled,
-                  onChanged: (v) async {
-                    await s.setAdBlockEnabled(v);
-                    await _activeTab.controller?.reload();
-                  },
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Background Video & Audio Play'),
-                  value: s.backgroundPlayEnabled,
-                  onChanged: (v) async => s.setBackgroundPlayEnabled(v),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Block Popups'),
-                  value: s.blockPopups,
-                  onChanged: (v) async => s.setBlockPopups(v),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('HTTPS-Only Upgrade'),
-                  value: s.httpsOnly,
-                  onChanged: (v) async => s.setHttpsOnly(v),
-                ),
-                if (widget.vpnService != null)
-                  AnimatedBuilder(
-                    animation: widget.vpnService!,
-                    builder: (ctx, _) {
-                      final vpn = widget.vpnService!;
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          Icons.vpn_lock,
-                          color: vpn.isConnected ? Colors.green : Colors.grey,
-                        ),
-                        title: Text(
-                          vpn.isConnected
-                              ? 'Magic VPN: On (${vpn.activeScope.label})'
-                              : 'Magic VPN: Off',
-                        ),
-                        subtitle: Text(
-                          '${vpn.activeProtocol.label} • Tap to configure',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        trailing: Switch(
-                          value: vpn.isConnected,
-                          onChanged: vpn.isBusy
-                              ? null
-                              : (_) async {
-                                  if (vpn.isConnected) {
-                                    await vpn.disconnect();
-                                  } else if (vpn.hasValidConfiguration) {
-                                    await vpn.connect();
-                                  } else {
-                                    Navigator.pop(ctx);
-                                    widget.onOpenVpnTab?.call();
-                                  }
-                                },
-                        ),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          widget.onOpenVpnTab?.call();
-                        },
-                      );
-                    },
-                  ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      widget.onOpenSettingsTab();
-                    },
-                    icon: const Icon(Icons.settings, size: 18),
-                    label: const Text('All Settings'),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
 }
 
 class _MenuQuickIcon extends StatelessWidget {

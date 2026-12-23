@@ -19,6 +19,7 @@ flutter pub get
 
 
 
+
 ```
 
 If platform runner folders are missing (clean-room repo), generate them once:
@@ -27,6 +28,7 @@ If platform runner folders are missing (clean-room repo), generate them once:
 flutter create . --org com.shibaji --project-name magic_browser --platforms=android,ios,macos,windows,linux
 cp -r ci_overrides/android/* android/
 cp -r ci_overrides/macos/* macos/
+
 
 
 
@@ -46,6 +48,7 @@ cp -r ci_overrides/macos/* macos/
   
   
   
+  
   ```
 
 * **macOS / iOS:** Install Xcode and Homebrew CocoaPods, then install pods:
@@ -60,6 +63,7 @@ cp -r ci_overrides/macos/* macos/
   
   
   
+  
   ```
 
 * **Linux:**
@@ -67,6 +71,7 @@ cp -r ci_overrides/macos/* macos/
   ```
   sudo apt-get update
   sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libwebkit2gtk-4.1-dev libjson-glib-dev
+  
   
   
   
@@ -89,6 +94,7 @@ flutter run -d linux
 
 
 
+
 ```
 
 ## 4. Quick Deployment & Application Launch Guide
@@ -99,6 +105,7 @@ flutter run -d linux
 
   ```
   flutter build appbundle --release
+  
   
   
   
@@ -117,6 +124,7 @@ flutter run -d linux
   
   
   
+  
   ```
 
   Output: `build/app/outputs/flutter-apk/app-release.apk`
@@ -127,6 +135,7 @@ flutter run -d linux
   flutter build macos --release
   flutter build windows --release
   flutter build linux --release
+  
   
   
   
@@ -149,6 +158,7 @@ flutter run -d linux
    git commit -m "Release v1.0.40"
    git push origin main
    git tag v1.0.40 && git push origin v1.0.40
+   
    
    
    
@@ -233,7 +243,17 @@ flutter run -d linux
 * Confirmed non-DRM Video Downloader FAB, Detected Videos Sheet, and Multi-Part Clip Grouping & Merge remain fully active on all non-DRM public sites.
 
 ### v1.0.48+49
-- Added Android foreground `dataSync` download service (`BackgroundDownloadService.kt`) with `PARTIAL_WAKE_LOCK` and live status bar progress notifications (percentage, active count, speed).
-- Added throttled Dart `BackgroundDownloadService` bridge wired to `DownloadManager._emitChange()`.
-- Added live search bar and `All / Videos / Audio / Files` category filter chips with counts to `DownloadsScreen`.
-- Added `test/services/background_download_service_test.dart` registered in `test/all_tests.dart`.
+
+* Added Android foreground `dataSync` download service (`BackgroundDownloadService.kt`) with `PARTIAL_WAKE_LOCK` and live status bar progress notifications (percentage, active count, speed).
+
+* Added throttled Dart `BackgroundDownloadService` bridge wired to `DownloadManager._emitChange()`.
+
+* Added live search bar and `All / Videos / Audio / Files` category filter chips with counts to `DownloadsScreen`.
+
+* Added `test/services/background_download_service_test.dart` registered in `test/all_tests.dart`.
+
+### v1.0.49+50
+- Fixed mobile/desktop bug where **Open link in new tab** opened thumbnail/icon images instead of the parent `<a href>` link URL.
+- Added `window.__vbGetLastTouchTarget()` in `context_menu_js.dart` and updated `onLongPressHitTestResult` to strictly separate `href` (link) from `src` (image/thumbnail) and skip `UNKNOWN_TYPE` / `EDIT_TEXT_TYPE` so native text selection works smoothly.
+- Separated **Open image in new tab** and **Copy image address** into dedicated context menu items in `browser_menus.dart`.
+- Moved `_showShieldsPanel()` to `browser_sheets.dart` so all Dart files remain well under 600 lines.

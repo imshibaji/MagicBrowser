@@ -656,3 +656,9 @@ GitHub no longer accepts account passwords over HTTPS. Choose either option:
 - Added throttled Dart `BackgroundDownloadService` bridge wired to `DownloadManager._emitChange()`.
 - Added live search bar and `All / Videos / Audio / Files` category filter chips with counts to `DownloadsScreen`.
 - Added `test/services/background_download_service_test.dart` registered in `test/all_tests.dart`.
+
+### v1.0.49+50
+- Fixed mobile/desktop bug where **Open link in new tab** opened thumbnail/icon images instead of the parent `<a href>` link URL.
+- Added `window.__vbGetLastTouchTarget()` in `context_menu_js.dart` and updated `onLongPressHitTestResult` to strictly separate `href` (link) from `src` (image/thumbnail) and skip `UNKNOWN_TYPE` / `EDIT_TEXT_TYPE` so native text selection works smoothly.
+- Separated **Open image in new tab** and **Copy image address** into dedicated context menu items in `browser_menus.dart`.
+- Moved `_showShieldsPanel()` to `browser_sheets.dart` so all Dart files remain well under 600 lines.

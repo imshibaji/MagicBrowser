@@ -113,18 +113,61 @@ extension _BrowserWebViewExt on _BrowserScreenState {
         );
       },
       onLongPressHitTestResult: (controller, hitTestResult) async {
-        final extra = hitTestResult.extra;
-        if (extra == null || extra.isEmpty || !mounted) return;
-        final lower = extra.toLowerCase();
-        final isVideo = lower.contains('.mp4') ||
-            lower.contains('.webm') ||
-            lower.contains('.m3u8');
+        if (!mounted) return;
+        final type = hitTestResult.type;
+        // Let native OS text selection handles work undisturbed on text/inputs
+        if (type == InAppWebViewHitTestResultType.UNKNOWN_TYPE ||
+            type == InAppWebViewHitTestResultType.EDIT_TEXT_TYPE) {
+          return;
+        }
+        final extra = hitTestResult.extra ?? '';
+        Map<dynamic, dynamic>? domInfo;
+        try {
+          final res = await controller.evaluateJavascript(
+            source: 'window.__vbGetLastTouchTarget ? window.__vbGetLastTouchTarget() : null;',
+          );
+          if (res is Map) domInfo = res;
+        } catch (_) {}
+
+        final domHref = domInfo?['href']?.toString() ?? '';
+        final domSrc = domInfo?['src']?.toString() ?? '';
+        final domText = domInfo?['text']?.toString() ?? '';
+        final isImgAnchor = type == InAppWebViewHitTestResultType.SRC_IMAGE_ANCHOR_TYPE;
+        final isImgOnly = type == InAppWebViewHitTestResultType.IMAGE_TYPE;
+        final isAnchor = type == InAppWebViewHitTestResultType.SRC_ANCHOR_TYPE;
+
+        String href = domHref;
+        String src = domSrc;
+        bool isImage = domInfo?['isImage'] == true || isImgAnchor || isImgOnly;
+
+        if (isAnchor && href.isEmpty && extra.isNotEmpty) {
+          href = extra;
+        } else if ((isImgAnchor || isImgOnly) && src.isEmpty && extra.isNotEmpty) {
+          src = extra;
+        }
+
+        if (href.isEmpty && src.isEmpty) return;
+        final lowerSrc = src.toLowerCase();
+        final isVideo = lowerSrc.contains('.mp4') ||
+            lowerSrc.contains('.webm') ||
+            lowerSrc.contains('.m3u8');
+        if (isVideo) isImage = false;
+
+        final kind = isVideo
+            ? 'video'
+            : (href.isNotEmpty
+                ? (src.isNotEmpty ? 'image_link' : 'link')
+                : 'image');
+
+        if (!mounted) return;
         _showContextMenuSheet(t, {
-          'type': isVideo ? 'video' : 'link',
-          'href': extra,
-          'src': isVideo ? extra : '',
-          'text': t.title,
-          'pageUrl': t.url,
+          'type': kind,
+          'href': href,
+          'src': src,
+          'isImage': isImage,
+          'text': domText.isNotEmpty ? domText : t.title,
+          'x': (domInfo?['x'] as num?)?.toDouble() ?? 0,
+          'y': (domInfo?['y'] as num?)?.toDouble() ?? 0,
         });
       },
       onFindResultReceived: (

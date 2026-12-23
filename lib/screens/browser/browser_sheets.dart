@@ -161,4 +161,140 @@ extension _BrowserSheetsExt on _BrowserScreenState {
     );
   }
 
+  void _showShieldsPanel() {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => AnimatedBuilder(
+        animation: widget.settings,
+        builder: (ctx, _) {
+          final s = widget.settings;
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.shield,
+                      color: s.adBlockEnabled
+                          ? const Color(0xFFFF5500)
+                          : Colors.grey,
+                      size: 28,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Magic Shields',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 17,
+                            ),
+                          ),
+                          Text(
+                            '${_activeTab.blockedAds} ads & trackers blocked on this tab',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Ads & Trackers Blocking'),
+                  value: s.adBlockEnabled,
+                  onChanged: (v) async {
+                    await s.setAdBlockEnabled(v);
+                    await _activeTab.controller?.reload();
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Background Video & Audio Play'),
+                  value: s.backgroundPlayEnabled,
+                  onChanged: (v) async => s.setBackgroundPlayEnabled(v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Block Popups'),
+                  value: s.blockPopups,
+                  onChanged: (v) async => s.setBlockPopups(v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('HTTPS-Only Upgrade'),
+                  value: s.httpsOnly,
+                  onChanged: (v) async => s.setHttpsOnly(v),
+                ),
+                if (widget.vpnService != null)
+                  AnimatedBuilder(
+                    animation: widget.vpnService!,
+                    builder: (ctx, _) {
+                      final vpn = widget.vpnService!;
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.vpn_lock,
+                          color: vpn.isConnected ? Colors.green : Colors.grey,
+                        ),
+                        title: Text(
+                          vpn.isConnected
+                              ? 'Magic VPN: On (${vpn.activeScope.label})'
+                              : 'Magic VPN: Off',
+                        ),
+                        subtitle: Text(
+                          '${vpn.activeProtocol.label} • Tap to configure',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        trailing: Switch(
+                          value: vpn.isConnected,
+                          onChanged: vpn.isBusy
+                              ? null
+                              : (_) async {
+                                  if (vpn.isConnected) {
+                                    await vpn.disconnect();
+                                  } else if (vpn.hasValidConfiguration) {
+                                    await vpn.connect();
+                                  } else {
+                                    Navigator.pop(ctx);
+                                    widget.onOpenVpnTab?.call();
+                                  }
+                                },
+                        ),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          widget.onOpenVpnTab?.call();
+                        },
+                      );
+                    },
+                  ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      widget.onOpenSettingsTab();
+                    },
+                    icon: const Icon(Icons.settings, size: 18),
+                    label: const Text('All Settings'),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
 }

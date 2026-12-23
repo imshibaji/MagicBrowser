@@ -19,6 +19,7 @@ void main() {
       expect(kContextMenuUserScript, contains('getSelection'));
       expect(kContextMenuUserScript, contains('onContextMenuRequested'));
       expect(kContextMenuUserScript, contains('resolveUrl'));
+      expect(kContextMenuUserScript, contains('__vbGetLastTouchTarget'));
     });
   });
 
