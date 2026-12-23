@@ -30,34 +30,53 @@ class BackgroundMediaJs {
       }, true);
     });
 
-    const blockEvents = ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'blur', 'freeze'];
+    const blockEvents = ['visibilitychange', 'webkitvisibilitychange', 'pagehide', 'freeze'];
     blockEvents.forEach((evt) => {
       window.addEventListener(evt, (e) => {
-        if (window.__vbAllowBackgroundPlay !== false) {
+        if (window.__vbAllowBackgroundPlay !== false && window.__vbIsAppBackgrounded === true) {
           e.stopImmediatePropagation();
         }
       }, true);
       document.addEventListener(evt, (e) => {
-        if (window.__vbAllowBackgroundPlay !== false) {
+        if (window.__vbAllowBackgroundPlay !== false && window.__vbIsAppBackgrounded === true) {
           e.stopImmediatePropagation();
         }
       }, true);
     });
 
-    // Guard against YouTube / SPA auto-pause triggered by backgrounding
+    // Guard auto-pause ONLY while the app is actually in the background.
+    // Foreground playback, seeking, quality switches, and SPA navigation always
+    // call native pause() normally so YouTube never throws playback errors.
+    window.__vbIsAppBackgrounded = false;
     const origPause = HTMLMediaElement.prototype.pause;
     HTMLMediaElement.prototype.pause = function() {
-      const recentlyInteracted = (Date.now() - window.__vbLastUserGestureTs) < 1200;
-      if (window.__vbAllowBackgroundPlay !== false && !recentlyInteracted && !this.ended && this.currentTime > 0 && this.readyState >= 2) {
-        // Ignore silent background auto-pause attempts
+      const recentlyInteracted = (Date.now() - window.__vbLastUserGestureTs) < 1500;
+      if (
+        window.__vbAllowBackgroundPlay !== false &&
+        window.__vbIsAppBackgrounded === true &&
+        !recentlyInteracted &&
+        !this.ended &&
+        this.currentTime > 0 &&
+        this.readyState >= 2
+      ) {
         return;
       }
       return origPause.apply(this, arguments);
     };
 
+    // Always allow explicit user pause from notification shade / lock screen
+    window.__vbForcePauseMedia = function() {
+      window.__vbLastUserGestureTs = Date.now();
+      window.__vbIsAppBackgrounded = false;
+      try {
+        document.querySelectorAll('video, audio').forEach((m) => origPause.call(m));
+      } catch (e) {}
+    };
+
     // Helper called by Flutter when the app transitions to background
     window.__vbResumeBackgroundMedia = function() {
       if (window.__vbAllowBackgroundPlay === false) return;
+      window.__vbIsAppBackgrounded = true;
       try {
         document.querySelectorAll('video, audio').forEach((m) => {
           if (m.paused && !m.ended && m.currentTime > 0 && m.readyState >= 2) {

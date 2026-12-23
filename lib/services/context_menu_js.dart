@@ -1,6 +1,10 @@
-/// Intercepts right-click (`contextmenu`) events on desktop & webview pages
-/// and reports exact pointer coordinates so Magic Browser can show a compact,
-/// native browser-style context menu anchored at the click position.
+/// Smart hybrid right-click context menu helper for Magic Browser:
+/// - Right-clicking an `<a href>` link (when no text is selected) opens the
+///   browser popup menu with **Open in New Tab**, **Open in Private Tab**, and
+///   **Copy Link**.
+/// - Right-clicking plain/selected text, inputs, images, or blank page leaves
+///   the browser's **native** context menu intact (Copy, Cut, Paste, Select All,
+///   Search, Copy/Save Image, Inspect Element) with exact text selection.
 const String kContextMenuUserScript = r'''
 (function() {
   if (window.__vbContextMenuInstalled) return;
@@ -14,37 +18,38 @@ const String kContextMenuUserScript = r'''
       return raw;
     }
   }
+  window.__vbResolveUrl = resolveUrl;
 
   document.addEventListener('contextmenu', function(e) {
     try {
+      const sel = window.getSelection ? window.getSelection().toString().trim() : '';
+      // If user has text selected, ALWAYS keep native browser Copy/Search menu
+      if (sel.length > 0) return;
+
+      const target = e.target;
+      if (!target) return;
+      const tag = (target.tagName || '').toUpperCase();
+      // Keep native menu on inputs / textareas / contenteditable
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable) return;
+
+      const link = target.closest && target.closest('a[href]');
+      const href = link ? resolveUrl(link.getAttribute('href')) : '';
+      if (!href || href.startsWith('javascript:')) return;
+
       const now = Date.now();
       if (window.__vbLastCtxAt && (now - window.__vbLastCtxAt) < 350) {
         e.preventDefault();
         return;
       }
       window.__vbLastCtxAt = now;
-      const target = e.target;
-      if (!target) return;
-      const link = target.closest && target.closest('a[href]');
-      const video = (target.tagName === 'VIDEO' ? target : (target.closest && target.closest('video')));
-      const img = (target.tagName === 'IMG' ? target : (target.closest && target.closest('img')));
 
-      const href = link ? resolveUrl(link.getAttribute('href')) : '';
-      const videoSrc = video ? resolveUrl(video.currentSrc || video.src || video.getAttribute('data-src') || '') : '';
-      const imgSrc = img ? resolveUrl(img.currentSrc || img.src || '') : '';
       const text = (link && link.textContent ? link.textContent.trim() : '') || document.title || '';
-
-      let kind = 'page';
-      if (video) kind = 'video';
-      else if (href) kind = 'link';
-      else if (imgSrc) kind = 'image';
-
       if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
         e.preventDefault();
         window.flutter_inappwebview.callHandler('onContextMenuRequested', {
-          type: kind,
+          type: 'link',
           href: href,
-          src: videoSrc || imgSrc,
+          src: '',
           text: text.slice(0, 120),
           pageUrl: window.location.href,
           x: e.clientX || 0,

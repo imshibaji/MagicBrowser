@@ -37,6 +37,7 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
   Timer? _positionTimer;
   double _positionSeconds = 0;
   double _durationSeconds = 0;
+  bool _isLandscape = false;
 
   String _mimeForPath(String path) {
     final lower = path.toLowerCase();
@@ -44,6 +45,60 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
     if (lower.endsWith('.mkv')) return 'video/x-matroska';
     if (lower.endsWith('.mov')) return 'video/quicktime';
     return 'video/mp4';
+  }
+
+  Future<void> _applyOrientation({required bool landscape}) async {
+    _isLandscape = landscape;
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    if (landscape) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } else {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _toggleRotation() async {
+    await _applyOrientation(landscape: !_isLandscape);
+  }
+
+  Future<void> _restoreOrientations() async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    await SystemChrome.setPreferredOrientations([]);
+  }
+
+  Future<void> _autoRotateForVideo() async {
+    try {
+      final res = await _controller?.evaluateJavascript(
+        source: '''
+(function() {
+  var v = document.querySelector('video');
+  if (!v) return null;
+  return { w: v.videoWidth || 0, h: v.videoHeight || 0 };
+})();
+''',
+      );
+      if (res is Map) {
+        final w = (res['w'] as num?)?.toDouble() ?? 0;
+        final h = (res['h'] as num?)?.toDouble() ?? 0;
+        if (w > 0 && h > 0) {
+          final isWide = (w / h) >= 1.15;
+          await _applyOrientation(landscape: isWide);
+          return;
+        }
+      }
+    } catch (_) {}
+    // Fallback to detected video metadata if available
+    final vw = (widget.task.video.width ?? 0).toDouble();
+    final vh = (widget.task.video.height ?? 0).toDouble();
+    if (vw > 0 && vh > 0) {
+      await _applyOrientation(landscape: (vw / vh) >= 1.15);
+    }
   }
 
   @override
@@ -196,6 +251,7 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
 
   @override
   void dispose() {
+    _restoreOrientations();
     _positionTimer?.cancel();
     _server?.close(force: true);
     super.dispose();
@@ -226,6 +282,15 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: _isLandscape ? 'Rotate to Portrait' : 'Rotate to Landscape',
+            icon: Icon(
+              _isLandscape
+                  ? Icons.stay_current_portrait_rounded
+                  : Icons.screen_rotation_rounded,
+            ),
+            onPressed: _toggleRotation,
+          ),
           PopupMenuButton<double>(
             tooltip: 'Playback speed',
             initialValue: _playbackRate,
@@ -279,6 +344,14 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
                         onWebViewCreated: (c) {
                           _controller = c;
                           _startPositionPolling();
+                        },
+                        onEnterFullscreen: (c) async {
+                          await _autoRotateForVideo();
+                        },
+                        onExitFullscreen: (c) async {
+                          _isLandscape = false;
+                          await _restoreOrientations();
+                          if (mounted) setState(() {});
                         },
                       ),
           ),

@@ -1,0 +1,372 @@
+part of '../browser_screen.dart';
+
+extension _BrowserWebViewExt on _BrowserScreenState {
+  Widget _buildTabContent(BrowserTabModel t, bool isDesktop) {
+    if (t.isNewTab) {
+      return NewTabPage(
+        isIncognito: t.isIncognito,
+        isDesktop: isDesktop,
+        totalBlockedAds: _totalBlockedAds,
+        adBlockEnabled: widget.settings.adBlockEnabled,
+        bookmarks: _bookmarks,
+        onSearchOrNavigate: _navigateToInput,
+        onAddShortcut: _showAddShortcutDialog,
+        onToggleShields: () async {
+          await widget.settings
+              .setAdBlockEnabled(!widget.settings.adBlockEnabled);
+        },
+        onOpenDownloads: widget.onOpenDownloadsTab,
+        onOpenConverter: widget.onOpenConverterTab,
+        onOpenIncognito: () => _createNewTab(isIncognito: true),
+        onOpenSettings: widget.onOpenSettingsTab,
+      );
+    }
+
+    final webView = InAppWebView(
+      key: ValueKey(t.id),
+      initialUrlRequest: URLRequest(url: WebUri(t.url)),
+      pullToRefreshController: _pullToRefreshController,
+      initialUserScripts: UnmodifiableListView<UserScript>([
+        UserScript(
+          source: kVideoSnifferUserScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+        UserScript(
+          source: BackgroundMediaJs.keepPlayingInBackgroundScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+        if (widget.settings.adBlockEnabled)
+          UserScript(
+            source: AdBlockerService.youtubeAdCleanupJs,
+            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          ),
+        UserScript(
+          source: kContextMenuUserScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      ]),
+      initialSettings: _buildWebViewSettings(
+        isIncognito: t.isIncognito,
+        settings: widget.settings,
+      ),
+      onWebViewCreated: (controller) {
+        t.controller = controller;
+        controller.addJavaScriptHandler(
+          handlerName: 'onVideoDetected',
+          callback: (args) {
+            if (args.isNotEmpty && args.first is Map) {
+              _registerDetectedVideo(t, args.first as Map);
+            }
+            return null;
+          },
+        );
+        controller.addJavaScriptHandler(
+          handlerName: 'onDrmDetected',
+          callback: (args) {
+            if (args.isNotEmpty && args.first is Map && mounted && !t.hasDrmProtectedVideo) {
+              final m = args.first as Map;
+              _rebuild(() {
+                t.hasDrmProtectedVideo = true;
+                t.drmVideoTitle = m['title']?.toString();
+              });
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: const Text(
+                    'Protected (DRM) video — it can play here but cannot be downloaded as a plain file. Use the site\'s official download/offline option if it offers one.',
+                  ),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            }
+            return null;
+          },
+        );
+        controller.addJavaScriptHandler(
+          handlerName: 'onVideoPlaybackChanged',
+          callback: (args) {
+            if (args.isNotEmpty && args.first is Map && mounted) {
+              final m = args.first as Map;
+              final playing = m['isPlaying'] == true;
+              final w = (m['width'] as num?)?.toInt();
+              final h = (m['height'] as num?)?.toInt();
+              if (t.isVideoPlaying != playing ||
+                  (w != null && w > 0 && t.playingVideoWidth != w) ||
+                  (h != null && h > 0 && t.playingVideoHeight != h)) {
+                _rebuild(() {
+                  t.isVideoPlaying = playing;
+                  if (w != null && w > 0) t.playingVideoWidth = w;
+                  if (h != null && h > 0) t.playingVideoHeight = h;
+                });
+              }
+            }
+            return null;
+          },
+        );
+        controller.addJavaScriptHandler(
+          handlerName: 'onContextMenuRequested',
+          callback: (args) {
+            if (args.isNotEmpty && args.first is Map && mounted) {
+              _showContextMenuSheet(t, args.first as Map);
+            }
+            return null;
+          },
+        );
+      },
+      onLongPressHitTestResult: (controller, hitTestResult) async {
+        final extra = hitTestResult.extra;
+        if (extra == null || extra.isEmpty || !mounted) return;
+        final lower = extra.toLowerCase();
+        final isVideo = lower.contains('.mp4') ||
+            lower.contains('.webm') ||
+            lower.contains('.m3u8');
+        _showContextMenuSheet(t, {
+          'type': isVideo ? 'video' : 'link',
+          'href': extra,
+          'src': isVideo ? extra : '',
+          'text': t.title,
+          'pageUrl': t.url,
+        });
+      },
+      onFindResultReceived: (
+        controller,
+        activeMatchOrdinal,
+        numberOfMatches,
+        isDoneCounting,
+      ) {
+        if (!mounted) return;
+        _rebuild(() {
+          _findMatches = numberOfMatches;
+          _findActiveMatch = numberOfMatches > 0 ? activeMatchOrdinal + 1 : 0;
+        });
+      },
+      onCreateWindow: (controller, createWindowAction) async {
+        if (widget.settings.blockPopups) {
+          _rebuild(() => t.blockedAds++);
+          return false;
+        }
+        final targetUrl = createWindowAction.request.url?.toString();
+        if (targetUrl != null) {
+          _createNewTab(
+            isIncognito: t.isIncognito,
+            initialUrl: targetUrl,
+          );
+        }
+        return false;
+      },
+      onLoadStart: (controller, url) {
+        if (url == null) return;
+        _rebuild(() {
+          t.url = url.toString();
+          t.loadError = null;
+          if (t == _activeTab) _syncUrlController(t);
+          t.clearDetected();
+          t.isVideoPlaying = false;
+          t.playingVideoWidth = null;
+          t.playingVideoHeight = null;
+        });
+      },
+      onTitleChanged: (controller, title) {
+        if (title != null && title.trim().isNotEmpty && mounted) {
+          _rebuild(() => t.title = title.trim());
+          if (!t.isIncognito) _persistNormalTabs();
+        }
+      },
+      onLoadStop: (controller, url) async {
+        _pullToRefreshController?.endRefreshing();
+        await controller.evaluateJavascript(
+          source: kVideoSnifferUserScript,
+        );
+        if (widget.settings.backgroundPlayEnabled) {
+          await controller.evaluateJavascript(
+            source: BackgroundMediaJs.keepPlayingInBackgroundScript,
+          );
+        }
+        if (t.nightMode) {
+          await controller.evaluateJavascript(
+            source: BackgroundMediaJs.toggleNightModeScript,
+          );
+        }
+        if (widget.settings.adBlockEnabled) {
+          final removed = await controller.evaluateJavascript(
+            source: AdBlockerService.cosmeticCleanupJs,
+          );
+          final numRemoved = int.tryParse(removed?.toString() ?? '0') ?? 0;
+          if (numRemoved > 0 && mounted) {
+            _rebuild(() => t.blockedAds += numRemoved);
+          }
+        }
+        if (url != null && !t.isIncognito) {
+          await _recordHistory(t, t.title, url.toString());
+          await _persistNormalTabs();
+        }
+      },
+      onReceivedError: (controller, request, error) {
+        if (!mounted) return;
+        if (request.isForMainFrame == true) {
+          _rebuild(() {
+            t.progress = 1.0;
+            t.loadError = '${error.description} (${error.type.toNativeValue()})';
+          });
+        }
+      },
+      onLoadResource: (controller, resource) {
+        final rUrl = resource.url?.toString() ?? '';
+        final lower = rUrl.toLowerCase();
+        if (lower.startsWith('http') &&
+            (lower.contains('.mp4') ||
+                lower.contains('.webm') ||
+                lower.contains('.mkv') ||
+                lower.contains('.mov') ||
+                lower.contains('.m4v') ||
+                lower.contains('.m3u8') ||
+                lower.contains('.mpd'))) {
+          _registerDetectedVideo(t, {
+            'url': rUrl,
+            'title': t.title,
+            'pageUrl': t.url,
+            'streamType': lower.contains('.m3u8')
+                ? 'hls'
+                : (lower.contains('.mpd') ? 'dash' : 'direct'),
+            'mimeType': lower.contains('.webm')
+                ? 'video/webm'
+                : (lower.contains('.m3u8')
+                    ? 'application/x-mpegURL'
+                    : (lower.contains('.mpd')
+                        ? 'application/dash+xml'
+                        : 'video/mp4')),
+          });
+        }
+      },
+      onDownloadStartRequest: (controller, downloadStartRequest) async {
+        final dUrl = downloadStartRequest.url.toString();
+        final lower = dUrl.toLowerCase();
+        if (lower.startsWith('http')) {
+          await _registerDetectedVideo(t, {
+            'url': dUrl,
+            'title': downloadStartRequest.suggestedFilename ?? t.title,
+            'pageUrl': t.url,
+            'streamType': lower.contains('.m3u8')
+                ? 'hls'
+                : (lower.contains('.mpd') ? 'dash' : 'direct'),
+            'mimeType': downloadStartRequest.mimeType ?? 'video/mp4',
+          });
+          if (mounted) _showDetectedVideosSheet();
+        }
+      },
+      onProgressChanged: (_, progress) {
+        if (!mounted) return;
+        _rebuild(() => t.progress = progress / 100);
+      },
+      onEnterFullscreen: (controller) async {
+        if (!Platform.isAndroid && !Platform.isIOS) return;
+        try {
+          final res = await controller.evaluateJavascript(
+            source:
+                'window.__vidBrowserGetActiveVideo ? window.__vidBrowserGetActiveVideo() : null;',
+          );
+          if (res is Map) {
+            final w = (res['width'] as num?)?.toDouble() ?? 0;
+            final h = (res['height'] as num?)?.toDouble() ?? 0;
+            if (w > 0 && h > 0) {
+              if ((w / h) >= 1.15) {
+                await SystemChrome.setPreferredOrientations([
+                  DeviceOrientation.landscapeLeft,
+                  DeviceOrientation.landscapeRight,
+                ]);
+              } else {
+                await SystemChrome.setPreferredOrientations([
+                  DeviceOrientation.portraitUp,
+                ]);
+              }
+            }
+          }
+        } catch (_) {}
+      },
+      onExitFullscreen: (controller) async {
+        if (!Platform.isAndroid && !Platform.isIOS) return;
+        await SystemChrome.setPreferredOrientations([]);
+      },
+      shouldInterceptRequest: (controller, request) async {
+        final reqUrl = request.url.toString();
+        if (widget.settings.adBlockEnabled &&
+            AdBlockerService.shouldBlockUrl(reqUrl)) {
+          if (mounted) {
+            _rebuild(() => t.blockedAds++);
+          }
+          return WebResourceResponse(
+            contentType: 'text/plain',
+            data: null,
+          );
+        }
+
+        final lower = reqUrl.toLowerCase();
+        if (lower.contains('.mp4') ||
+            lower.contains('.webm') ||
+            lower.contains('.m3u8') ||
+            lower.contains('.mpd')) {
+          _registerDetectedVideo(t, {
+            'url': reqUrl,
+            'title': t.title,
+            'pageUrl': t.url,
+            'streamType': lower.contains('.m3u8')
+                ? 'hls'
+                : (lower.contains('.mpd') ? 'dash' : 'direct'),
+            'mimeType': lower.contains('.webm')
+                ? 'video/webm'
+                : (lower.contains('.m3u8')
+                    ? 'application/x-mpegURL'
+                    : 'video/mp4'),
+          });
+        }
+        return null;
+      },
+    );
+
+    if (t.loadError == null) return webView;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        webView,
+        Container(
+          color: Theme.of(context).scaffoldBackgroundColor,
+          padding: const EdgeInsets.all(24),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.wifi_off_rounded, size: 48, color: Colors.grey),
+                const SizedBox(height: 12),
+                const Text(
+                  'Unable to load this page',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  t.url,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  t.loadError!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12.5, color: Colors.redAccent),
+                ),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () {
+                    _rebuild(() => t.loadError = null);
+                    _navigateToInput(t.url);
+                  },
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+}

@@ -31,6 +31,70 @@ class DetectedVideo {
     DateTime? detectedAt,
   }) : detectedAt = detectedAt ?? DateTime.now();
 
+  DetectedVideo copyWith({String? url, Map<String, String>? headers}) {
+    return DetectedVideo(
+      url: url ?? this.url,
+      title: title,
+      pageUrl: pageUrl,
+      streamType: streamType,
+      mimeType: mimeType,
+      width: width,
+      height: height,
+      durationSeconds: durationSeconds,
+      posterUrl: posterUrl,
+      contentLength: contentLength,
+      headers: headers ?? this.headers,
+      isDrmProtected: isDrmProtected,
+      detectedAt: detectedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'url': url,
+        'title': title,
+        'pageUrl': pageUrl,
+        'streamType': streamType.name,
+        'mimeType': mimeType,
+        'width': width,
+        'height': height,
+        'durationSeconds': durationSeconds,
+        'posterUrl': posterUrl,
+        'contentLength': contentLength,
+        'headers': headers,
+        'detectedAt': detectedAt.toIso8601String(),
+        'isDrmProtected': isDrmProtected,
+      };
+
+  factory DetectedVideo.fromJson(Map<String, dynamic> json) {
+    final typeName = json['streamType'] as String? ?? 'direct';
+    final streamType = StreamType.values.firstWhere(
+      (e) => e.name == typeName,
+      orElse: () => StreamType.direct,
+    );
+    final rawHeaders = json['headers'];
+    final headers = <String, String>{};
+    if (rawHeaders is Map) {
+      rawHeaders.forEach((k, v) {
+        headers[k.toString()] = v.toString();
+      });
+    }
+    return DetectedVideo(
+      url: json['url'] as String? ?? '',
+      title: json['title'] as String? ?? 'Media',
+      pageUrl: json['pageUrl'] as String? ?? '',
+      streamType: streamType,
+      mimeType: json['mimeType'] as String? ?? 'video/mp4',
+      width: (json['width'] as num?)?.toInt(),
+      height: (json['height'] as num?)?.toInt(),
+      durationSeconds: (json['durationSeconds'] as num?)?.toDouble(),
+      posterUrl: json['posterUrl'] as String?,
+      contentLength: json['contentLength'] as String?,
+      headers: headers,
+      isDrmProtected: json['isDrmProtected'] as bool? ?? false,
+      detectedAt: DateTime.tryParse(json['detectedAt'] as String? ?? ''),
+    );
+  }
+
   bool get isAudio {
     final m = mimeType.toLowerCase();
     final u = url.toLowerCase();
@@ -38,10 +102,31 @@ class DetectedVideo {
     return RegExp(r'\.(mp3|m4a|aac|ogg|wav|flac)(\?.*|#.*)?$').hasMatch(u);
   }
 
+  String get categoryFolder {
+    if (isAudio) return 'Audio';
+    if (mimeType.toLowerCase().startsWith('video/') ||
+        streamType != StreamType.direct) {
+      return 'Videos';
+    }
+    return 'Files';
+  }
+
   String get fileExtensionHint {
     final u = url.toLowerCase();
     final m = mimeType.toLowerCase();
-    for (final ext in ['mp3', 'm4a', 'aac', 'ogg', 'wav', 'flac', 'webm', 'mkv', 'mov', 'm4v', 'mp4']) {
+    for (final ext in [
+      'mp3',
+      'm4a',
+      'aac',
+      'ogg',
+      'wav',
+      'flac',
+      'webm',
+      'mkv',
+      'mov',
+      'm4v',
+      'mp4',
+    ]) {
       if (RegExp('\\.$ext(\\?.*|#.*)?\$').hasMatch(u)) return ext;
     }
     if (m.contains('mpeg') && m.startsWith('audio/')) return 'mp3';
@@ -81,8 +166,10 @@ class DetectedVideo {
     if (raw == null || raw.isEmpty) return null;
     final pureInt = int.tryParse(raw.replaceAll(',', ''));
     if (pureInt != null && pureInt > 0) return pureInt;
-    final match = RegExp(r'([0-9]+(?:\.[0-9]+)?)\s*(GB|MB|KB|B)', caseSensitive: false)
-        .firstMatch(raw);
+    final match = RegExp(
+      r'([0-9]+(?:\.[0-9]+)?)\s*(GB|MB|KB|B)',
+      caseSensitive: false,
+    ).firstMatch(raw);
     if (match == null) return null;
     final val = double.tryParse(match.group(1)!) ?? 0;
     final unit = match.group(2)!.toUpperCase();
@@ -158,14 +245,13 @@ class ResolutionPreset {
   /// Estimates output file size in bytes for a given duration in seconds.
   int? estimateFileSizeBytes(double? durationSeconds) {
     if (durationSeconds == null || durationSeconds <= 0) return null;
-    // bytes = (kbps * 1000 / 8) * durationSeconds * 1.03 container overhead
     return ((totalBitrateKbps * 125.0) * durationSeconds * 1.03).round();
   }
 
   String estimateSizeLabel(double? durationSeconds) {
     final est = estimateFileSizeBytes(durationSeconds);
     if (est != null && est > 0) return '~${formatBytesCompact(est)}';
-    final perMinMb = ((totalBitrateKbps * 125.0 * 60.0) / (1024 * 1024));
+    final perMinMb = (totalBitrateKbps * 125.0 * 60.0) / (1024 * 1024);
     return '~${perMinMb.toStringAsFixed(1)} MB/min';
   }
 
@@ -235,6 +321,14 @@ class ResolutionPreset {
       defaultCrf: 20,
     ),
   ];
+
+  static ResolutionPreset? byId(String? id) {
+    if (id == null || id.isEmpty) return null;
+    for (final p in all) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
 }
 
 enum TaskStatus {
@@ -249,7 +343,7 @@ enum TaskStatus {
 
 class DownloadTaskItem {
   final String id;
-  final DetectedVideo video;
+  DetectedVideo video;
   final String customName;
   final ResolutionPreset? targetResolution;
   String outputPath;
@@ -261,6 +355,7 @@ class DownloadTaskItem {
   int totalBytes;
   double speedBytesPerSec;
   int? etaSeconds;
+  int activeConnections;
   bool savedToGallery;
 
   DownloadTaskItem({
@@ -277,10 +372,13 @@ class DownloadTaskItem {
     this.totalBytes = 0,
     this.speedBytesPerSec = 0,
     this.etaSeconds,
+    this.activeConnections = 1,
     this.savedToGallery = false,
   }) : finalOutputPath = finalOutputPath ?? outputPath;
 
   bool get isAudio => video.isAudio;
+
+  String get categoryFolder => video.categoryFolder;
 
   bool get canResume =>
       status == TaskStatus.paused ||
@@ -304,7 +402,9 @@ class DownloadTaskItem {
   }
 
   String get etaLabel =>
-      (etaSeconds != null && etaSeconds! > 0) ? formatEtaSeconds(etaSeconds!) : '';
+      (etaSeconds != null && etaSeconds! > 0)
+          ? formatEtaSeconds(etaSeconds!)
+          : '';
 
   String get sizeSummary {
     if (status == TaskStatus.running || status == TaskStatus.paused) {
@@ -331,6 +431,59 @@ class DownloadTaskItem {
     }
     final hint = video.contentLength?.trim();
     return (hint != null && hint.isNotEmpty) ? hint : 'Size pending';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'video': video.toJson(),
+        'customName': customName,
+        'targetResolutionId': targetResolution?.id,
+        'outputPath': outputPath,
+        'finalOutputPath': finalOutputPath,
+        'status': status.name,
+        'progress': progress,
+        'statusMessage': statusMessage,
+        'bytesDownloaded': bytesDownloaded,
+        'totalBytes': totalBytes,
+        'savedToGallery': savedToGallery,
+      };
+
+  factory DownloadTaskItem.fromJson(Map<String, dynamic> json) {
+    final rawStatus = json['status'] as String? ?? 'paused';
+    var parsedStatus = TaskStatus.values.firstWhere(
+      (e) => e.name == rawStatus,
+      orElse: () => TaskStatus.paused,
+    );
+    // In-flight tasks restored after app restart come back safely paused.
+    if (parsedStatus == TaskStatus.running ||
+        parsedStatus == TaskStatus.converting ||
+        parsedStatus == TaskStatus.queued) {
+      parsedStatus = TaskStatus.paused;
+    }
+    final msg = parsedStatus == TaskStatus.paused &&
+            (rawStatus == 'running' ||
+                rawStatus == 'converting' ||
+                rawStatus == 'queued')
+        ? 'Paused (app restarted — tap Resume)'
+        : (json['statusMessage'] as String? ?? '');
+    return DownloadTaskItem(
+      id: json['id'] as String? ?? DateTime.now().microsecondsSinceEpoch.toString(),
+      video: DetectedVideo.fromJson(
+        Map<String, dynamic>.from(json['video'] as Map? ?? {}),
+      ),
+      customName: json['customName'] as String? ?? 'Media',
+      targetResolution: ResolutionPreset.byId(
+        json['targetResolutionId'] as String?,
+      ),
+      outputPath: json['outputPath'] as String? ?? '',
+      finalOutputPath: json['finalOutputPath'] as String?,
+      status: parsedStatus,
+      progress: (json['progress'] as num?)?.toDouble() ?? 0.0,
+      statusMessage: msg,
+      bytesDownloaded: (json['bytesDownloaded'] as num?)?.toInt() ?? 0,
+      totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,
+      savedToGallery: json['savedToGallery'] as bool? ?? false,
+    );
   }
 }
 

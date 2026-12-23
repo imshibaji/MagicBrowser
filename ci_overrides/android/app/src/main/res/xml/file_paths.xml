@@ -3,4 +3,7 @@
     <cache-path name="update_cache" path="." />
     <external-cache-path name="external_update_cache" path="." />
     <files-path name="update_files" path="." />
+    <external-files-path name="external_files" path="." />
+    <root-path name="app_flutter_data" path="data/data/com.shibaji.magic/app_flutter/" />
+    <root-path name="app_flutter_user0" path="data/user/0/com.shibaji.magic/app_flutter/" />
 </paths>

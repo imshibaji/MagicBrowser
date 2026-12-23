@@ -150,6 +150,24 @@ class _ConverterScreenState extends State<ConverterScreen> {
     LocalMediaDetails? outDetails;
     if (result.success && result.outputPath != null) {
       outDetails = await _converter.inspectVideo(result.outputPath!);
+      // Delete original source file from browser storage so only the converted file remains
+      final srcPath = _selectedPath;
+      if (srcPath != null &&
+          srcPath != result.outputPath &&
+          srcPath.contains('MagicBrowser')) {
+        try {
+          final srcFile = File(srcPath);
+          if (await srcFile.exists()) {
+            await srcFile.delete();
+          }
+          widget.downloadManager.replaceSourceWithConverted(
+            oldPath: srcPath,
+            newPath: result.outputPath!,
+            newSizeBytes: outDetails?.fileSizeBytes,
+          );
+          _selectedPath = result.outputPath;
+        } catch (_) {}
+      }
     }
 
     if (!mounted) return;

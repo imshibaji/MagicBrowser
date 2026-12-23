@@ -46,6 +46,34 @@ class _HomeShellState extends State<HomeShell> {
     _showUpdateDialog(update);
   }
 
+  String _formatReleaseNotes(String raw) {
+    final out = <String>[];
+    for (final rawLine in raw.split('\n')) {
+      var line = rawLine.trim();
+      if (line.isEmpty) continue;
+      if (RegExp(r'^\|?[\s:\-]+(\|[\s:\-]+)+\|?$').hasMatch(line)) continue;
+      if (line.startsWith('#')) {
+        line = line.replaceFirst(RegExp(r'^#+\s*'), '');
+      }
+      if (line.startsWith('|') && line.endsWith('|')) {
+        final cells = line
+            .split('|')
+            .map((c) => c.trim())
+            .where((c) => c.isNotEmpty)
+            .toList();
+        if (cells.length == 2 &&
+            cells[0].toLowerCase() == 'platform' &&
+            cells[1].toLowerCase() == 'status') {
+          continue;
+        }
+        if (cells.isNotEmpty) line = cells.join(': ');
+      }
+      line = line.replaceAll('**', '').replaceAll('`', '');
+      out.add(line);
+    }
+    return out.isEmpty ? 'Bug fixes and improvements.' : out.join('\n');
+  }
+
   Future<void> _showUpdateDialog(UpdateInfo info) async {
     String? downloadedPath = await _updater.findExistingDownload(info);
     if (!mounted) return;
@@ -76,7 +104,7 @@ class _HomeShellState extends State<HomeShell> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    info.releaseNotes,
+                    _formatReleaseNotes(info.releaseNotes),
                     maxLines: 6,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 13),

@@ -1,0 +1,5 @@
+<!-- Add inside <dict> of ios/Runner/Info.plist for continuous background audio -->
+<key>UIBackgroundModes</key>
+<array>
+    <string>audio</string>
+</array>

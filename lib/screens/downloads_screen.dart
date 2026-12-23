@@ -5,7 +5,7 @@ import '../models/video_models.dart';
 import '../services/download_manager.dart';
 import 'local_video_player_screen.dart';
 
-class DownloadsScreen extends StatelessWidget {
+class DownloadsScreen extends StatefulWidget {
   final DownloadManager downloadManager;
   final void Function(String filePath) onConvertRequested;
 
@@ -16,10 +16,112 @@ class DownloadsScreen extends StatelessWidget {
   });
 
   @override
+  State<DownloadsScreen> createState() => _DownloadsScreenState();
+}
+
+class _DownloadsScreenState extends State<DownloadsScreen> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _selectedCategory = 'All';
+  String _query = '';
+
+  DownloadManager get downloadManager => widget.downloadManager;
+  void Function(String filePath) get onConvertRequested =>
+      widget.onConvertRequested;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _showUpdateUrlDialog(BuildContext context, DownloadTaskItem task) {
+    final controller = TextEditingController(text: task.video.url);
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Update Download Link'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Paste a fresh URL for this file to resume from the saved bytes.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: controller,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'New Direct URL',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final url = controller.text.trim();
+              Navigator.pop(dialogCtx);
+              downloadManager.updateTaskUrl(task, url);
+            },
+            child: const Text('Update & Resume'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Downloads'),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: 'Queue Options',
+            onSelected: (value) {
+              if (value == 'clear_finished') {
+                downloadManager.clearFinished();
+              } else if (value.startsWith('max_')) {
+                final n = int.tryParse(value.substring(4)) ?? 2;
+                downloadManager.setMaxConcurrentDownloads(n);
+              }
+            },
+            itemBuilder: (_) => [
+              CheckedPopupMenuItem(
+                value: 'max_1',
+                checked: downloadManager.maxConcurrentDownloads == 1,
+                child: const Text('Max 1 parallel download'),
+              ),
+              CheckedPopupMenuItem(
+                value: 'max_2',
+                checked: downloadManager.maxConcurrentDownloads == 2,
+                child: const Text('Max 2 parallel downloads'),
+              ),
+              CheckedPopupMenuItem(
+                value: 'max_3',
+                checked: downloadManager.maxConcurrentDownloads == 3,
+                child: const Text('Max 3 parallel downloads'),
+              ),
+              CheckedPopupMenuItem(
+                value: 'max_4',
+                checked: downloadManager.maxConcurrentDownloads == 4,
+                child: const Text('Max 4 parallel downloads'),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'clear_finished',
+                child: Text('Clear completed / cancelled'),
+              ),
+            ],
+          ),
+        ],
       ),
       body: AnimatedBuilder(
         animation: downloadManager,
@@ -37,16 +139,80 @@ class DownloadsScreen extends StatelessWidget {
             );
           }
 
-          return ListView.separated(
-            padding: const EdgeInsets.all(12),
-            itemCount: tasks.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 10),
-            itemBuilder: (context, index) {
-              final task = tasks[index];
+          const categories = ['All', 'Videos', 'Audio', 'Files'];
+          final q = _query.trim().toLowerCase();
+          final filteredTasks = tasks.where((t) {
+            final catMatch = _selectedCategory == 'All' ||
+                t.categoryFolder == _selectedCategory;
+            final queryMatch = q.isEmpty ||
+                t.customName.toLowerCase().contains(q) ||
+                t.video.title.toLowerCase().contains(q);
+            return catMatch && queryMatch;
+          }).toList();
+
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                child: TextField(
+                  controller: _searchCtrl,
+                  onChanged: (v) => setState(() => _query = v),
+                  decoration: InputDecoration(
+                    hintText: 'Search downloads...',
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() => _query = '');
+                            },
+                          ),
+                    isDense: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: 44,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  itemCount: categories.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final cat = categories[i];
+                    final count = cat == 'All'
+                        ? tasks.length
+                        : tasks.where((t) => t.categoryFolder == cat).length;
+                    return ChoiceChip(
+                      label: Text('$cat ($count)'),
+                      selected: _selectedCategory == cat,
+                      onSelected: (_) =>
+                          setState(() => _selectedCategory = cat),
+                    );
+                  },
+                ),
+              ),
+              Expanded(
+                child: filteredTasks.isEmpty
+                    ? const Center(
+                        child: Text('No downloads match your search/filter.'),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.all(12),
+                        itemCount: filteredTasks.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (context, index) {
+                          final task = filteredTasks[index];
+              final isQueued = task.status == TaskStatus.queued;
               final isRunning = task.status == TaskStatus.running;
               final isPaused = task.status == TaskStatus.paused;
               final isConverting = task.status == TaskStatus.converting;
-              final isActive = isRunning || isConverting;
+              final isActive = isRunning || isConverting || isQueued;
               final isFailedOrCancelled = task.status == TaskStatus.failed ||
                   task.status == TaskStatus.cancelled;
               final isDone = task.status == TaskStatus.completed;
@@ -58,23 +224,83 @@ class DownloadsScreen extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(
-                            task.isAudio
-                                ? Icons.audiotrack_rounded
-                                : Icons.video_file_outlined,
-                            size: 20,
-                            color: Theme.of(context).colorScheme.primary,
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: SizedBox(
+                              width: 72,
+                              height: 48,
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  Container(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .surfaceContainerHighest,
+                                    child: (task.video.posterUrl != null &&
+                                            task.video.posterUrl!.isNotEmpty)
+                                        ? Image.network(
+                                            task.video.posterUrl!,
+                                            fit: BoxFit.cover,
+                                            errorBuilder: (_, __, ___) => Icon(
+                                              task.isAudio
+                                                  ? Icons.audiotrack_rounded
+                                                  : Icons.movie_outlined,
+                                              size: 22,
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .primary,
+                                            ),
+                                          )
+                                        : Icon(
+                                            task.isAudio
+                                                ? Icons.audiotrack_rounded
+                                                : Icons.movie_outlined,
+                                            size: 22,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .primary,
+                                          ),
+                                  ),
+                                  if ((task.video.durationSeconds ?? 0) > 0)
+                                    Positioned(
+                                      bottom: 2,
+                                      right: 2,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                          vertical: 1,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.78),
+                                          borderRadius:
+                                              BorderRadius.circular(4),
+                                        ),
+                                        child: Text(
+                                          task.video.durationLabel,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: Text(
                               task.displayLabel,
-                              maxLines: 1,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w600,
-                                fontSize: 15,
+                                fontSize: 14,
                               ),
                             ),
                           ),
@@ -100,7 +326,7 @@ class DownloadsScreen extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (isRunning)
+                          if (isRunning || isQueued)
                             IconButton(
                               tooltip: 'Pause',
                               icon: const Icon(Icons.pause_rounded, size: 21),
@@ -132,7 +358,7 @@ class DownloadsScreen extends StatelessWidget {
                         ],
                       ),
                       Text(
-                        '${task.video.typeBadge} • ${task.statusMessage}',
+                        '${task.categoryFolder} • ${task.video.typeBadge}${(task.video.durationSeconds ?? 0) > 0 ? ' • ${task.video.durationLabel}' : ''} • ${task.statusMessage}',
                         style: const TextStyle(fontSize: 12, color: Colors.grey),
                       ),
                       if (isDone) ...[
@@ -147,7 +373,7 @@ class DownloadsScreen extends StatelessWidget {
                           ),
                         ),
                       ],
-                      if (isActive || isPaused) ...[
+                      if (isRunning || isConverting || isPaused) ...[
                         const SizedBox(height: 8),
                         LinearProgressIndicator(
                           value: task.progress > 0 ? task.progress : null,
@@ -160,6 +386,7 @@ class DownloadsScreen extends StatelessWidget {
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,
+                          runSpacing: 8,
                           children: [
                             if (isPaused)
                               FilledButton.tonalIcon(
@@ -175,8 +402,18 @@ class DownloadsScreen extends StatelessWidget {
                               FilledButton.tonalIcon(
                                 onPressed: () =>
                                     downloadManager.retryTask(task),
-                                icon: const Icon(Icons.refresh_rounded, size: 18),
+                                icon: const Icon(
+                                  Icons.refresh_rounded,
+                                  size: 18,
+                                ),
                                 label: const Text('Retry'),
+                              ),
+                            if (!task.video.isDrmProtected)
+                              OutlinedButton.icon(
+                                onPressed: () =>
+                                    _showUpdateUrlDialog(context, task),
+                                icon: const Icon(Icons.link_rounded, size: 18),
+                                label: const Text('Update URL'),
                               ),
                           ],
                         ),
@@ -272,6 +509,9 @@ class DownloadsScreen extends StatelessWidget {
                 ),
               );
             },
+          ),
+              ),
+            ],
           );
         },
       ),

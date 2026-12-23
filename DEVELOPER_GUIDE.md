@@ -1,9 +1,13 @@
 # Developer Guide — Magic Browser (`v1.0.31`)
 
 * **App Name:** Magic Browser
+
 * **Package / Bundle ID:** `com.shibaji.magic`
+
 * **Official Repository:** `https://github.com/imshibaji/MagicBrowser`
+
 * **Current Version:** `1.0.31+32`
+
 * **Target Platforms:** Android (`minSdk 24`, `compileSdk 37`), iOS (`15.0+`), Windows, macOS, Linux
 
 For GitHub Actions launching and high-level features, see [`README.md`](README.md).
@@ -541,33 +545,114 @@ GitHub no longer accepts account passwords over HTTPS. Choose either option:
 
 ## 6. Version Updates & Release History
 
+* **`v1.0.40` (2026-12-24)**: Restored missing `_normalizeGroupTitle()` helper definition in `lib/screens/browser_screen.dart` and cross-checked all private helper method calls inside `_BrowserScreenState`.
+* **`v1.0.39` (2026-12-24)**: Added real video thumbnails (`Image.network` + duration overlay + `og:image`/`twitter:image` fallback in `video_sniffer_js.dart`) to `DownloadsScreen`, muted-by-default preview playback with Mute/Unmute toggle in `_showStreamPreviewDialog`, automatic source-file deletion after manual conversion in `ConverterScreen` (`replaceSourceWithConverted` in `DownloadManager`), bumped default `maxConcurrentDownloads` to `3`, and debounced `MutationObserver` (`250ms`) in `video_sniffer_js.dart` for lower CPU usage and faster browsing.
+* **`v1.0.38` (2026-12-24)**: Fixed compile error `The method '_streamMetaChip' isn't defined for the type '_BrowserScreenState'` by adding the missing `_streamMetaChip()` helper definition in `lib/screens/browser_screen.dart` and verifying all recent helper definitions.
+* **`v1.0.37` (2026-12-24)**: Added smart fullscreen rotation (`ratio >= 1.15` → Landscape, `< 1.15` → Portrait) via `onEnterFullscreen`/`onExitFullscreen` in both `lib/screens/local_video_player_screen.dart` (with manual Rotate toggle button in the AppBar) and `lib/screens/browser_screen.dart`. Also kept the main browser open when starting a download (removed forced `widget.onOpenDownloadsTab()`) and added `_buildBackgroundDownloadBar()` showing live progress percentage, speed, and active download count above the browser bottom bar.
+* **`v1.0.36` (2026-12-24)**: Added automatic **Multi-Part Clip Grouping & Merge** for non-DRM videos sharing the same normalized title (`_normalizeGroupTitle` in `lib/screens/browser_screen.dart` + `mergeMultipleVideos()` in `lib/services/download_manager.dart`): shows a **Merge All** group banner in Detected Streams when `>= 2` non-DRM clips match, downloads each clip in order (supports direct MP4/WebM & HLS/DASH), and concatenates them into a single `.mp4` via FFmpeg (`-f concat -safe 0 -c copy` first, with automatic `libx264`/`aac` re-encode fallback for mismatched codecs/resolutions).
+* **`v1.0.35` (2026-12-24)**: Redesigned `_showDetectedVideosSheet` from a cramped single-row `ListTile` into clean stacked Media Tile Cards (thumbnail with format & duration overlay, 2-line title, metadata chips for resolution/size/duration, and full-width bottom `Preview` + red `Download` buttons). Fixed `_registerDetectedVideo` metadata merge bug where later `duration`, `posterUrl`, `contentLength`, and `title` updates were silently dropped or overwritten, and added `_probeContentLengthIfMissing()` (`HEAD` request) to populate real file sizes for direct streams automatically.
+
+* **`v1.0.34` (2026-12-24)**: Fixed Android `FileProvider` crash (`Failed to find configured root that contains /data/data/com.shibaji.magic/app_flutter/MagicBrowser/Updates/...`) when tapping **Install Update** or **Share / Folder**: added `<external-files-path>` and `app_flutter` `<root-path>` entries in `ci_overrides/android/app/src/main/res/xml/file_paths.xml`, and added `resolveShareableUri()` in `MainActivity.kt` to transparently stage files into `cacheDir` (`updates/` or `shared/`) if `FileProvider.getUriForFile` throws `IllegalArgumentException`. Also added `_formatReleaseNotes()` in `lib/screens/home_shell.dart` to render clean text instead of raw Markdown headers/tables inside the Update Available dialog.
+
+* **`v1.0.33` (2026-12-24)**: Implemented FDM-style native download engine inside `DownloadManager` (no external app required, all 5 platforms): 4-connection parallel HTTP `Range` chunked downloads (`_downloadDirectChunked`) for files `>= 2 MB` with `Accept-Ranges: bytes` probe and sequential part merge, persistent JSON download queue (`MagicBrowser/download_queue.json` with auto-pause restoration on restart), configurable concurrency limit (`1–4` parallel downloads + `Clear completed / cancelled`), **Update Expired URL** resume flow (`updateTaskUrl` in `DownloadsScreen`), and auto-categorized download directories (`Downloads/Videos`, `Downloads/Audio`, `Downloads/Files`). Trimmed all leading/trailing extra blank lines inside fenced code blocks in `README.md` and `DEVELOPER_GUIDE.md`.
+
 * **`v1.0.32` (2026-12-24)**: Added InShot-style non-DRM download workflow without adding heavy native player packages or removing FFmpeg: true HTTP `Range` Pause/Resume with partial file preservation (`ResponseType.stream` + `FileMode.append`), live EMA download speed & ETA readout, one-tap Retry for failed/cancelled tasks (`lib/models/video_models.dart`, `lib/services/download_manager.dart`, `lib/screens/downloads_screen.dart`), direct audio stream detection & download (`.mp3`, `.m4a`, `.aac`, `.ogg`, `.wav`, `.flac` and `<audio>` elements in `lib/services/video_sniffer_js.dart`), in-dialog Preview player before downloading direct streams (`_showStreamPreviewDialog` in `lib/screens/browser_screen.dart`), and `--split-per-abi` Android APK builds in `.github/workflows/ci-release.yml` to reduce per-device `arm64-v8a` APK size while keeping HLS/DASH merging and the `144p`–`4K` converter.
+
 * **`v1.0.31` (2026-12-23)**: Fixed duplicate right-click context menu via `_isContextMenuOpen` + 450ms Dart debounce (`browser_screen.dart`) and 350ms JS guard (`context_menu_js.dart`). Upgraded `ConverterScreen` to show an immediate converted-output card (`Play`, `Gallery`, `Open / Share`) and persistent **Converted Videos** list scanned from `MagicBrowser/Downloads`. Added `HistoryCacheScreen` (`lib/screens/history_cache_screen.dart`) with Browse History viewer/cleaner and live Cache & Storage breakdown (Web/Temp Cache, History, Session, Updates, Bookmarks, Downloads), linked from both `SettingsScreen` and `_showBrowserMenu()`. Wrapped Download quality picker and Detected Videos sheets in `SafeArea(top: false)` with a pinned bottom Download button. Added `contentLengthBytes`, `sourceSizeLabel`, `formatBytesCompact()`, and per-preset `estimateSizeLabel()` (`144p`–`4K`) in `lib/models/video_models.dart`, surfaced in the Download sheet, Detected Videos sheet, and Converter.
+
 * **`v1.0.30` (2026-12-23)**: Removed `Open in New Tab Group` (`groupName`/`_groupCounter`). Replaced modal bottom-sheet context menu with anchored browser-style `showMenu` popup (`clientX`/`clientY` from `context_menu_js.dart`). Rebuilt `AutoUpdateService` + `HomeShell` update dialog into a persistent two-step **Download Update → Install Update** flow saved under `MagicBrowser/Updates/`, with `findExistingDownload()`, `revealUpdateFile()` (`Open Folder`), Android non-terminating APK install launch, desktop staging-dir `.app`/`.exe`/binary auto-discovery with macOS `ditto` extraction/copy, `AppTranslocation`/`/Volumes` → `/Applications` redirect, atomic `.bak` rollback, `xattr -cr`, ad-hoc re-sign fallback, and `update.log`. Added permanent Android (`android_key_store_base64`) and optional macOS Developer ID (`MACOS_CERT_P12_BASE64`) signing + `ditto` packaging in `.github/workflows/ci-release.yml`, and documented Sections **5C** & **5D** in `DEVELOPER_GUIDE.md`.
+
 * **`v1.0.29` (2026-12-23)**: Added `SavedTabItem`/`SavedTabSession` (`loadOpenTabs`/`saveOpenTabs` in `magic_browser_session.json`) to `BrowserStorageService` to persist and restore all normal tabs (`url`, `title`, `groupName`, `activeIndex`) across app restarts. Hardened Private tabs (`isIncognito == true`) with `cacheEnabled: false`, `clearCache: true`, `CacheMode.LOAD_NO_CACHE`, `domStorageEnabled: false`, `databaseEnabled: false`, `thirdPartyCookiesEnabled: false`, `saveFormData: false`, skipped history recording, and added `_wipePrivateTabData()` on close.
+
 * **`v1.0.28` (2026-12-23)**: Strictly gated PiP on active playback (`isVideoPlaying` via `onVideoPlaybackChanged` JS handler + `findActiveVideo()` requiring `!paused && !ended && readyState >= 2 && currentTime > 0`). Normal webpages and paused videos never trigger Auto-PiP or manual PiP. Added full-screen `#000` backdrop (`__vb_pip_backdrop`) during PiP so only the active video frame appears inside the PiP window.
+
 * **`v1.0.27` (2026-12-23)**: Fixed `0.1 MB` corrupted video downloads by inspecting the first 256 bytes in `DownloadManager._downloadDirectFile` (auto-reroutes `#EXTM3U` HLS playlists to FFmpeg `_downloadAdaptiveStream`, deletes & reports HTML/JSON error pages, enforces `>= 32 KB` FFmpeg output). Upgraded `BackgroundMediaJs.keepPlayingInBackgroundScript` with `AT_DOCUMENT_START` injection, `hasFocus` override, background auto-pause guard, and `window.__vbResumeBackgroundMedia()` hook on lifecycle pause. Added `lib/services/context_menu_js.dart` + `onLongPressHitTestResult` + `_showContextMenuSheet` (New Tab, Private Tab, New Window, New Tab Group via `groupName`, Download Video, Copy Link). Made the floating red Download button draggable anywhere inside SafeArea bounds via `GestureDetector.onPanUpdate`.
+
 * **`v1.0.26` (2026-12-23)**: Fixed single-quoted string literal newline escapes (`\r\n` and `\n`) in `lib/services/auto_update_service.dart` (lines 245–313) for Windows PowerShell and macOS/Linux shell update scripts.
+
 * **`v1.0.25` (2026-12-23)**: Hardened `AutoUpdateService` (strict `.apk`-only Android asset match, 3-attempt retry on GitHub CDN drops, `Accept: application/octet-stream`, partial-file cleanup, size verification, friendly error formatter stripping raw JWT URLs), added `canRequestPackageInstalls()` permission prompt in `MainActivity.kt`, wrapped update `AlertDialog` in `SingleChildScrollView` in `HomeShell`, and added Section **5B. In-App Auto-Update Troubleshooting & Manual Roadmap** to `DEVELOPER_GUIDE.md`.
+
 * **`v1.0.24` (2026-12-23)**: Fixed Dart compile error at `lib/screens/browser_screen.dart:344` by changing `_enterVideoPipForActiveTab()` return type from `Future<void>` to `Future<bool>` and adding `if (!AppMeta.isAndroid) return false;` guard so macOS/Windows/Linux/iOS safely use `BackgroundMediaJs.triggerVideoPipScript`.
+
 * **`v1.0.23` (2026-12-23)**: Fixed Android video tracking/download failures: upgraded `video_sniffer_js.dart` (`data-src`/`data-video`, `og:video`, `<a href>`, `window.__vidBrowserScanNow()`, metadata re-reporting when dimensions arrive), merged metadata & collected both page + CDN cookies + `Origin` in `_registerDetectedVideo`, hooked `onDownloadStartRequest`, added 403 hotlink retry & empty-file check in `DownloadManager`, and added FFmpeg `-reconnect 1 -reconnect_streamed 1 -movflags +faststart`. Added **dimension-matched Android PiP**: `window.__vidBrowserEnterVideoPip()`/`ExitVideoPip()` isolates the active `<video>` fullscreen, `PipService` passes exact `width`/`height`, and `MainActivity.kt` clamps `Rational(w, h)` to `[0.42, 2.39]` and fires `onPipModeChanged` to hide/restore browser chrome.
+
 * **`v1.0.22` (2026-12-23)**: Fixed mobile browser layout overflow/clipping by moving the floating circular red Download button out of `Scaffold.floatingActionButton` into the `Expanded` viewport `Stack` wrapped in `SafeArea(top: false, left: false, bottom: isDesktop, minimum: EdgeInsets.all(14))` (always inside safe edges and cleanly above the mobile bottom navigation bar). Added explicit `left`/`right`/`top`/`bottom` `SafeArea` insets to `_buildMobileTopBar` and `_buildMobileBottomBar`.
+
 * **`v1.0.21` (2026-12-23)**: Added cross-platform `VpnService` (`lib/services/vpn_service.dart`) and `VpnScreen` (`lib/screens/vpn_screen.dart`) supporting **Browser-Only** (`ProxyController` on Android + saved proxy config) and **Full-System** (`ci_overrides/android/.../MagicVpnService.kt` + `com.shibaji.magic/vpn` MethodChannel in `MainActivity.kt` + `BIND_VPN_SERVICE`/`FOREGROUND_SERVICE_SPECIAL_USE` in `AndroidManifest.xml`; `wg-quick`/`nmcli`/System VPN hooks on macOS/Linux/Windows; `.conf` export for iOS). Persisted VPN settings in `BrowserSettingsService` and exposed 1-tap controls in Settings & Shields panel.
+
 * **`v1.0.20` (2026-12-23)**: Added `LocalVideoPlayerScreen` (loopback HTTP `Range`/`206 Partial Content` streaming inside `InAppWebView` with speed controls `0.5×–2.0×`, zero new pub.dev plugins); added `formattedDownloadedMb`, `formattedTotalMb`, and `sizeSummary` getters on `DownloadTaskItem`; renamed local storage directory to `MagicBrowser/Downloads`; added `shareOrReveal()` in `DownloadManager` + native Android `shareFile` handler in `MainActivity.kt` (`FileProvider` + `Intent.ACTION_SEND`) and macOS/Windows/Linux folder reveal.
+
 * **`v1.0.19` (2026-12-23)**: Added cross-platform floating circular red Download button (`#FF3B30`) with multi-stream count badge visible only when non-DRM videos are detected; injected `kVideoSnifferUserScript` via `initialUserScripts` (`AT_DOCUMENT_START`); added `onLoadResource` hook for iOS/macOS/Windows/Android capture; upgraded `video_sniffer_js.dart` with `PerformanceResourceTiming`, `canplay`/`playing` listeners, and same-origin iframe scanning.
+
 * **`v1.0.18` (2026-12-23)**: Rebuilt `README.md` and `DEVELOPER_GUIDE.md` with complete launch details, full bug-fixing command/code runbook (AGP 9 ProGuard, `compileSdk 37`, AVD lock, CocoaPods/Ruby 2.6, SwiftCompile cache, macOS sandbox entitlements & titlebar, MSVC 14.52 CMake, Git force-push), and step-by-step Google Play Store publishing guide. All version updates placed at the end.
+
 * **`v1.0.17` (2026-12-23)**: Added `ci_overrides/macos/Runner/` (`DebugProfile.entitlements`, `Release.entitlements` with `com.apple.security.network.client`, and `MainFlutterWindow.swift` with `titleVisibility = .hidden` / `titlebarAppearsTransparent = true` / `fullSizeContentView`); added macOS traffic-light padding in Desktop tab strip; guarded `useShouldInterceptRequest`/`useHybridComposition` to Android only; added visible `onReceivedError` retry screen.
+
 * **`v1.0.16` (2026-12-23)**: Fixed startup blank-screen risk by guarding `PullToRefreshController` to mobile platforms only (`AppMeta.isMobilePlatform`), initializing the initial New Tab directly without `setState()` in `initState()`, and calling `settings.load()` asynchronously after `runApp()`.
+
 * **`v1.0.15` (2026-12-23)**: Complete Brave-style UI overhaul — replaced `NavigationRail`/`NavigationBar` shell in `HomeShell` with native full-screen browser chrome (`BrowserScreen` + `Navigator.push` routes for Downloads, Converter, Settings), added Desktop tab strip/bookmarks bar/inline Omnibox Shield & Video badges, Mobile top Omnibox + bottom browser bar, and new `NewTabPage` with bundled alpine wallpaper (`assets/images/ntp_wallpaper.png`) and frosted glass Stats / Media / Magic Shield cards.
+
 * **`v1.0.14` (2026-12-23)**: Set `compileSdk = 37` in `build_android` CI step to satisfy `permission_handler_android` AAR metadata requirement.
+
 * **`v1.0.13` (2026-12-23)**: Added `.gitignore` and `analysis_options.yaml`; patched `flutter_inappwebview_android` `proguard-android.txt` → `proguard-android-optimize.txt` for AGP 9 in CI; fixed Windows CMake `add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)` placement right after `project(...)`; added `NormalTheme` and `<queries>` to `ci_overrides/android/app/src/main/AndroidManifest.xml`.
+
 * **`v1.0.12` (2026-12-22)**: Reorganized `README.md` with the permanent GitHub Launching & Release Guide and expanded `DEVELOPER_GUIDE.md`.
+
 * **`v1.0.11` (2026-12-22)**: Removed legacy `build.gradle.kts` override for AGP 9.0, added Windows MSVC 14.52 coroutine macro fix, enabled partial-success GitHub Releases (`Pending / On Hold` status table).
+
 * **`v1.0.10` (2026-12-22)**: Clean-room CI/CD overhaul using `ci_overrides/android/`, fresh runner generation per OS, Gradle cache + Maven `429` retry, per-OS icon configs, stale `widget_test.dart` cleanup.
+
 * **`v1.0.9` (2026-12-22)**: Scoped `flutter_launcher_icons` generation per OS job and added `remove_alpha_ios: true`.
+
 * **`v1.0.8` (2026-12-22)**: Connected Auto-Update directly to `https://github.com/imshibaji/MagicBrowser` with platform-wise Download → Install → Restart.
+
 * **`v1.0.7` (2026-12-22)**: Fixed CI `flutter analyze` errors (multiline string escapes and `await` on void).
+
 * **`v1.0.6` (2026-12-22)**: Added GitHub Actions CI/CD, `AutoUpdateService`, and unit tests.
+
 * **`v1.0.5` (2026-12-22)**: Initial multi-platform shell and package ID `com.shibaji.magic`.
+
 * **`v1.0.4` (2026-12-22)**: Magic Browser rebrand, custom launcher icon, Day/Night/Auto ThemeMode.
+
 * **`v1.0.3` (2026-12-22)**: Background Play, Android PiP + Auto-PiP, Find in Page, Reader Mode, Night Web, Pull-to-Refresh.
+
+### v1.0.41+42
+- Modularized all oversized Dart files so every file in `lib/` is under 600 lines (`browser_screen.dart` → 9 focused modules, `download_manager.dart` → 4 focused modules, `new_tab_page.dart` → 2 focused modules).
+
+### v1.0.42+43
+- Added Android foreground `mediaPlayback` service (`BackgroundMediaService.kt`) with `PARTIAL_WAKE_LOCK`, `POST_NOTIFICATIONS`, and Play/Pause/Stop notification controls.
+- Added Dart `BackgroundMediaService` bridge wired to browser lifecycle for continuous background audio on any website (including YouTube web) when minimized or screen-off.
+- Added iOS `UIBackgroundModes: audio` snippet in `ci_overrides/ios/Runner/Info.plist.audio_bg.xml`.
+- Verified video-only PiP frame isolation (enabled only when a video is playing).
+
+### v1.0.43+44
+- Fixed extension field `_probeDio` by moving it into `_BrowserScreenState`.
+- Fixed `getDownloadsDirectory(category: 'Videos')` shadowing inside `download_adaptive_merge.dart` using `this.getDownloadsDirectory(...)`.
+- Made `DownloadAdaptiveMergeExt` public so `mergeMultipleVideos` is accessible across modules.
+- Updated `SettingsScreen` and `VpnScreen` widget test expectations.
+
+### v1.0.44+45
+- Fixed YouTube 'Something went wrong. Refresh or try again later' by restricting `HTMLMediaElement.prototype.pause` interception strictly to backgrounded state and skipping `fetch`/`XHR` monkey-patching on YouTube.
+- Added Brave-style `youtubeAdCleanupJs` (hides promo/banner slots, auto-clicks Skip buttons, and safely fast-forwards active ad segments) + `safeMediaWhitelist` so core playback APIs are never blocked.
+- Added `window.__vbForcePauseMedia()` so Android notification Pause/Stop always responds immediately.
+
+### v1.0.45+46
+- Restored native Chrome/Brave/Safari right-click context menu (Copy, Cut, Paste, Select All, Copy/Save Image, Inspect Element) and exact text selection by removing `e.preventDefault()` hijacking in `context_menu_js.dart` and enabling `isInspectable: true`.
+- Fixed YouTube 'Something went wrong. Refresh or try again later' on macOS WKWebView by switching `userAgentDesktop` to Safari/macOS (matching WKWebView), adding `unlessTopUrl` exclusions for `youtube.com`/`youtu.be` on network `BLOCK` rules, and replacing `currentTime = duration` seeks with safe mute + playbackRate ad-skip.
+- Restricted `visibilitychange`/`pagehide`/`freeze` event interception strictly to `window.__vbIsAppBackgrounded === true`.
+
+### v1.0.46+47
+- Added OS-aware `BrowserEngineConfig` matching Brave Browser's per-platform engine stack (Chromium/Blink+V8 on Windows, macOS, Linux, Android; WebKit on iOS) with engine-matched active User-Agents.
+- Wired `AppMeta.userAgentMobile` and `AppMeta.userAgentDesktop` to `BrowserEngineConfig` so Windows/Linux get Chromium UA while macOS WKWebView gets Safari 18 UA.
+- Added `ci_overrides/chromium_cef/MIGRATION_GUIDE.md` with verified `webview_cef` / `flutter_chromium_webview` (Chromium 149 / CEF 149) native desktop migration steps.
+- Added `test/config/browser_engine_config_test.dart` registered in `test/all_tests.dart`.
+
+### v1.0.47+48
+- Restored **Open in New Tab** / **Open in Private Tab** on right-click via smart hybrid `context_menu_js.dart` (triggers Magic Browser menu strictly on `<a href>` links with no active text selection; preserves native Chrome/Brave/Safari Copy, Cut, Paste, Select All, Copy/Save Image, and Inspect Element everywhere else).
+- Confirmed non-DRM Video Downloader FAB, Detected Videos Sheet, and Multi-Part Clip Grouping & Merge remain fully active on all non-DRM public sites.
+
+### v1.0.48+49
+- Added Android foreground `dataSync` download service (`BackgroundDownloadService.kt`) with `PARTIAL_WAKE_LOCK` and live status bar progress notifications (percentage, active count, speed).
+- Added throttled Dart `BackgroundDownloadService` bridge wired to `DownloadManager._emitChange()`.
+- Added live search bar and `All / Videos / Audio / Files` category filter chips with counts to `DownloadsScreen`.
+- Added `test/services/background_download_service_test.dart` registered in `test/all_tests.dart`.

@@ -92,6 +92,18 @@ const String kVideoSnifferUserScript = r'''
     } catch (e) {}
   }
 
+  function getFallbackPoster() {
+    try {
+      const m = document.querySelector(
+        'meta[property="og:image"], meta[property="og:image:secure_url"], meta[name="twitter:image"]'
+      );
+      const val = m && m.getAttribute('content');
+      return val ? resolveUrl(val) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function scanVideoElement(video) {
     try {
       if (video.mediaKeys) { reportDrm(video); return; }
@@ -99,7 +111,7 @@ const String kVideoSnifferUserScript = r'''
       const w = video.videoWidth || null;
       const h = video.videoHeight || null;
       const dur = isFinite(video.duration) ? video.duration : null;
-      const poster = video.poster ? resolveUrl(video.poster) : null;
+      const poster = video.poster ? resolveUrl(video.poster) : getFallbackPoster();
 
       const candidates = [
         video.currentSrc,
@@ -370,7 +382,14 @@ const String kVideoSnifferUserScript = r'''
     }, true);
   });
 
-  const observer = new MutationObserver(() => scanDocument(document));
+  let __vbScanTimer = null;
+  const observer = new MutationObserver(() => {
+    if (__vbScanTimer) return;
+    __vbScanTimer = setTimeout(() => {
+      __vbScanTimer = null;
+      scanDocument(document);
+    }, 250);
+  });
   if (document.documentElement) {
     observer.observe(document.documentElement, { childList: true, subtree: true });
   } else {
@@ -382,8 +401,9 @@ const String kVideoSnifferUserScript = r'''
     });
   }
 
+  const __vbIsYouTubeHost = (window.location.hostname || "").toLowerCase().includes("youtube.com");
   const origFetch = window.fetch;
-  if (origFetch) {
+  if (origFetch && !__vbIsYouTubeHost) {
     window.fetch = async function(...args) {
       const res = await origFetch.apply(this, args);
       try {
@@ -406,6 +426,7 @@ const String kVideoSnifferUserScript = r'''
   }
 
   const origOpen = XMLHttpRequest.prototype.open;
+  if (!__vbIsYouTubeHost) {
   XMLHttpRequest.prototype.open = function(method, url, ...rest) {
     try {
       this.__vbUrl = url;
@@ -429,6 +450,7 @@ const String kVideoSnifferUserScript = r'''
     } catch (e) {}
     return origOpen.call(this, method, url, ...rest);
   };
+  }
 
   setTimeout(scanAll, 500);
   setTimeout(scanAll, 1500);

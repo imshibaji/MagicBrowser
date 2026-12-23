@@ -3,18 +3,49 @@ import 'package:magic_browser/config/app_meta.dart';
 import 'package:magic_browser/services/auto_update_service.dart';
 
 void main() {
-  test('AppMeta package, repo, and branding are configured correctly', () {
-    expect(AppMeta.appName, 'Magic Browser');
-    expect(AppMeta.packageName, 'com.shibaji.magic');
-    expect(AppMeta.githubRepo, 'imshibaji/MagicBrowser');
-    expect(AppMeta.version, '1.0.32');
+  group('AppMeta', () {
+    test('package, repo, and branding are configured correctly', () {
+      expect(AppMeta.appName, 'Magic Browser');
+      expect(AppMeta.packageName, 'com.shibaji.magic');
+      expect(AppMeta.githubRepo, 'imshibaji/MagicBrowser');
+      expect(AppMeta.version, '1.0.48');
+      expect(AppMeta.buildNumber, 49);
+      expect(AppMeta.fullVersion, 'v1.0.48+49');
+      expect(AppMeta.homeUrl, startsWith('https://'));
+      expect(AppMeta.userAgentMobile, isNotEmpty);
+    });
   });
 
-  test('AutoUpdateService semantic version comparison works', () {
-    expect(AutoUpdateService.isNewerVersion('1.0.31', 'v1.0.32'), isTrue);
-    expect(AutoUpdateService.isNewerVersion('1.0.32', '1.1.0'), isTrue);
-    expect(AutoUpdateService.isNewerVersion('1.0.32', '2.0.0'), isTrue);
-    expect(AutoUpdateService.isNewerVersion('1.0.32', '1.0.32'), isFalse);
-    expect(AutoUpdateService.isNewerVersion('1.0.32', '1.0.30'), isFalse);
+  group('AutoUpdateService', () {
+    test('semantic version comparison works across major, minor, patch', () {
+      expect(AutoUpdateService.isNewerVersion('1.0.39', 'v1.0.48'), isTrue);
+      expect(AutoUpdateService.isNewerVersion('1.0.48', '1.1.0'), isTrue);
+      expect(AutoUpdateService.isNewerVersion('1.0.48', '2.0.0'), isTrue);
+      expect(AutoUpdateService.isNewerVersion('1.0.48', '1.0.48'), isFalse);
+      expect(AutoUpdateService.isNewerVersion('1.0.48', '1.0.38'), isFalse);
+    });
+
+    test('formatFriendlyError returns readable non-empty message', () {
+      final msg = AutoUpdateService.formatFriendlyError(
+        Exception('SocketException: Network unreachable'),
+      );
+      expect(msg, isNotEmpty);
+    });
+
+    test('UpdateInfo stores metadata cleanly', () {
+      const info = UpdateInfo(
+        latestVersion: '1.0.48',
+        tagName: 'v1.0.48',
+        releaseNotes: 'Performance improvements',
+        releasePageUrl: 'https://github.com/imshibaji/MagicBrowser/releases',
+        assetName: 'MagicBrowser-Android-v1.0.42-arm64-v8a.apk',
+        assetDownloadUrl: 'https://example.com/app.apk',
+        assetSizeBytes: 25 * 1024 * 1024,
+      );
+      expect(info.latestVersion, '1.0.48');
+      expect(info.tagName, 'v1.0.48');
+      expect(info.assetName, endsWith('.apk'));
+      expect(info.assetSizeBytes, greaterThan(0));
+    });
   });
 }
