@@ -28,12 +28,6 @@ If platform runner folders are missing (clean-room repo), generate them once:
 flutter create . --org com.shibaji --project-name magic_browser --platforms=android,ios,macos,windows,linux
 cp -r ci_overrides/android/* android/
 cp -r ci_overrides/macos/* macos/
-
-
-
-
-
-
 ```
 
 ## 2. Install Platform Drivers & Dependencies
@@ -43,12 +37,6 @@ cp -r ci_overrides/macos/* macos/
   ```
   # macOS
   sed -i '' 's/proguard-android\.txt/proguard-android-optimize.txt/g'     "$HOME/.pub-cache/hosted/pub.dev/flutter_inappwebview_android-"*/android/build.gradle
-  
-  
-  
-  
-  
-  
   ```
 
 * **macOS / iOS:** Install Xcode and Homebrew CocoaPods, then install pods:
@@ -58,12 +46,6 @@ cp -r ci_overrides/macos/* macos/
   cd macos && pod install && cd ..
   # For iOS:
   cd ios && pod install && cd ..
-  
-  
-  
-  
-  
-  
   ```
 
 * **Linux:**
@@ -71,12 +53,6 @@ cp -r ci_overrides/macos/* macos/
   ```
   sudo apt-get update
   sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libwebkit2gtk-4.1-dev libjson-glib-dev
-  
-  
-  
-  
-  
-  
   ```
 
 * **Windows:** Install Visual Studio Desktop development with C++ workload (the CI workflow automatically applies the MSVC coroutine flag in `windows/CMakeLists.txt`).
@@ -89,12 +65,6 @@ flutter run -d ios
 flutter run -d macos
 flutter run -d windows
 flutter run -d linux
-
-
-
-
-
-
 ```
 
 ## 4. Quick Deployment & Application Launch Guide
@@ -105,12 +75,6 @@ flutter run -d linux
 
   ```
   flutter build appbundle --release
-  
-  
-  
-  
-  
-  
   ```
 
   Output: `build/app/outputs/bundle/release/app-release.aab` *(requires `android/key.properties` pointing to `../../magic-browser-upload.jks` with `keyAlias=upload` — see `DEVELOPER_GUIDE.md` Section 5C).*
@@ -119,12 +83,6 @@ flutter run -d linux
 
   ```
   flutter build apk --release
-  
-  
-  
-  
-  
-  
   ```
 
   Output: `build/app/outputs/flutter-apk/app-release.apk`
@@ -135,12 +93,6 @@ flutter run -d linux
   flutter build macos --release
   flutter build windows --release
   flutter build linux --release
-  
-  
-  
-  
-  
-  
   ```
 
 ### Automated GitHub Actions Release (All Platforms)
@@ -158,12 +110,6 @@ flutter run -d linux
    git commit -m "Release v1.0.40"
    git push origin main
    git tag v1.0.40 && git push origin v1.0.40
-   
-   
-   
-   
-   
-   
    ```
 
 4. Completed installers appear automatically under **GitHub Releases** (`MagicBrowser-Android-v*-arm64-v8a.apk`, `MagicBrowser-macOS-v*.zip`, `MagicBrowser-Windows-v*.zip`, `MagicBrowser-Linux-v*.tar.gz`).
