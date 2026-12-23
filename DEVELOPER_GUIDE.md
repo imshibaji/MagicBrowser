@@ -1,12 +1,12 @@
-# Developer Guide — Magic Browser (`v1.0.17`)
+# Developer Guide — Magic Browser (`v1.0.19`)
 
 - **App Name:** Magic Browser
 - **Package / Bundle ID:** `com.shibaji.magic`
-- **GitHub Repository:** `https://github.com/imshibaji/MagicBrowser`
-- **Current Version:** `1.0.17+18`
-- **Target Platforms:** Android (`minSdk 24+`), iOS (`15.0+`), Windows, macOS, Linux
+- **Official Repository:** `https://github.com/imshibaji/MagicBrowser`
+- **Current Version:** `1.0.19+20`
+- **Target Platforms:** Android (`minSdk 24`, `compileSdk 37`), iOS (`15.0+`), Windows, macOS, Linux
 
-For GitHub Actions launching and release instructions, see [`README.md`](README.md).
+For GitHub Actions launching and high-level features, see [`README.md`](README.md).
 
 ---
 
@@ -14,17 +14,18 @@ For GitHub Actions launching and release instructions, see [`README.md`](README.
 
 ```text
 MagicBrowserApp (MaterialApp • live Day / Night / Auto ThemeMode)
- └── HomeShell (LayoutBuilder: NavigationRail >= 800px | NavigationBar < 800px)
-      ├── AutoUpdateService (Startup & manual check → GitHub Releases API → Install & Restart)
-      ├── BrowserScreen (Multi-Tab Normal & Incognito • Shields • PiP • Find • Reader • Night)
-      │      ├── AdBlockerService (ContentBlockers + URL filter + cosmetic JS cleanup)
-      │      ├── BackgroundMediaJs (Visibility API override + MediaSession + PiP + Reader + Night)
-      │      ├── PipService ↔ MainActivity.kt (MethodChannel com.vidbrowser/pip)
-      │      ├── VideoSnifferJs (DOM/MutationObserver/fetch/XHR → skips DRM)
-      │      └── BrowserStorageService (Bookmarks & History JSON)
-      ├── DownloadsScreen (Dio direct / FFmpeg -c copy HLS & DASH → Auto-chain 144p–4K transcode)
-      ├── ConverterScreen (FFprobe inspect • FFmpeg 9.1 libx264 144p–4K • Gallery export)
-      └── SettingsScreen (BrowserSettingsService JSON persistence • Clear History/Cookies/Cache)
+ └── HomeShell (Full-screen browser host • startup AutoUpdateService check)
+      └── BrowserScreen (Responsive Chrome: Desktop >= 760px | Mobile < 760px)
+           ├── Desktop Chrome: Tab Strip (macOS traffic lights) → Pill Omnibox → Bookmarks Bar
+           ├── Mobile Chrome:  Top Omnibox (Shield + Video badge) → Bottom Browser Bar
+           ├── NewTabPage (Alpine wallpaper • Shortcuts • Search Pill • Glass Stats/Media/Shield cards)
+           ├── InAppWebView (AdBlockerService + VideoSnifferJs + BackgroundMediaJs + onReceivedError)
+           ├── PipService ↔ MainActivity.kt (MethodChannel com.vidbrowser/pip)
+           ├── BrowserStorageService (Bookmarks & History JSON)
+           └── Clean Navigator routes:
+                ├── DownloadsScreen (Dio / FFmpeg -c copy → Auto-chain 144p–4K transcode)
+                ├── ConverterScreen (FFprobe inspect • FFmpeg 9.1 libx264 144p–4K • Gallery export)
+                └── SettingsScreen (BrowserSettingsService JSON • Updates • Clear Data)
 ```
 
 ---
@@ -33,72 +34,191 @@ MagicBrowserApp (MaterialApp • live Day / Night / Auto ThemeMode)
 
 | Path | Responsibility |
 | :--- | :--- |
-| `lib/main.dart` | Entry point; initializes `BrowserSettingsService` and live `ThemeMode`. |
-| `lib/config/app_meta.dart` | Centralized app name, package ID, version, GitHub repo, and platform-aware User-Agent. |
+| `lib/main.dart` | Calls `runApp()` immediately (non-blocking) and loads saved settings asynchronously. |
+| `lib/config/app_meta.dart` | App name, package ID, version, GitHub repo, platform helpers (`isAndroid`, `isMacOS`, `isDesktopPlatform`, `isMobilePlatform`), and User-Agents. |
 | `lib/models/video_models.dart` | `DetectedVideo`, `ResolutionPreset` (`144p`–`2160p`), `DownloadTaskItem`, `LocalMediaDetails`. |
-| `lib/services/ad_blocker_service.dart` | Domain/keyword blocklist, native `ContentBlocker` rules, cosmetic DOM cleanup script. |
-| `lib/services/background_media_js.dart` | Background play Visibility override, `MediaSession` handlers, HTML5 PiP, Reader Mode, Night Web. |
-| `lib/services/video_sniffer_js.dart` | Detects non-DRM MP4/WebM/HLS/DASH streams from `<video>`, `fetch`, and `XMLHttpRequest`. |
-| `lib/services/download_manager.dart` | Direct downloads via `dio`, adaptive stream remuxing via FFmpeg `-c copy`, auto-chaining resolution conversion, and Gallery export via `gal`. |
-| `lib/services/video_converter_service.dart` | FFprobe metadata inspector and FFmpeg 9.1 transcoding (`libx264`, `aac`, `yuv420p`, `scale=-2:HEIGHT`, `+faststart`). |
-| `lib/services/auto_update_service.dart` | Checks `imshibaji/MagicBrowser/releases/latest`, matches OS artifact, downloads with progress, and installs/relaunches. |
+| `lib/screens/home_shell.dart` | Full-screen browser container + startup auto-update check dialog + route navigation. |
+| `lib/screens/browser_screen.dart` | Responsive Brave-style Desktop/Mobile browser, multi-tab Normal & Private, inline Shield/Video badges, error retry overlay. |
+| `lib/screens/new_tab_page.dart` | Full-bleed scenic New Tab Page with shortcuts, floating search bar, and dark frosted glass dashboard cards. |
+| `lib/screens/downloads_screen.dart` | Download queue, conversion progress, and Gallery export. |
+| `lib/screens/converter_screen.dart` | Standalone local video inspector and `144p`–`4K` FFmpeg transcoder. |
+| `lib/screens/settings_screen.dart` | Persistent Day/Night, Shields, media, search engine, updates, and clear-data settings. |
+| `lib/services/ad_blocker_service.dart` | Domain/keyword blocklist, native `ContentBlocker` rules, cosmetic DOM cleanup JS. |
+| `lib/services/background_media_js.dart` | Visibility API override, `MediaSession`, HTML5 PiP, Reader Mode, Night Web. |
+| `lib/services/video_sniffer_js.dart` | Detects non-DRM MP4/WebM/HLS/DASH streams (skips Widevine/FairPlay/EME DRM). |
+| `lib/services/download_manager.dart` | Direct downloads via `dio`, adaptive stream remux via FFmpeg, auto-chained transcode, Gallery export via `gal`. |
+| `lib/services/video_converter_service.dart` | FFprobe metadata + FFmpeg 9.1 transcoding (`libx264`, `aac`, `yuv420p`, `scale=-2:HEIGHT`, `+faststart`). |
+| `lib/services/auto_update_service.dart` | GitHub Releases checker + OS-specific Download → Install → Restart. |
 | `lib/services/pip_service.dart` | Android native PiP MethodChannel bridge (`com.vidbrowser/pip`). |
-| `lib/services/browser_settings_service.dart` | Persists theme, Shields, media, search engine, update, and quality preferences to JSON. |
-| `lib/services/browser_storage_service.dart` | Persists bookmarks and up to 100 browsing history items as JSON. |
-| `lib/screens/home_shell.dart` | Responsive desktop/mobile navigation shell + startup update prompt dialog. |
-| `lib/screens/browser_screen.dart` | Full multi-tab browser UI, Shields panel, Resolution Picker sheet, Find in Page, Quick Tools. |
-| `lib/screens/downloads_screen.dart` | Active/completed download queue with conversion progress & Gallery save button. |
-| `lib/screens/converter_screen.dart` | Standalone local video inspector and `144p`–`4K` transcoder with CRF slider. |
-| `lib/screens/settings_screen.dart` | Complete Settings screen (Day/Night, Background Play, PiP, Shields, Updates, Clear Data). |
-| `ci_overrides/android/` | Verified Android overrides (`MainActivity.kt`, `AndroidManifest.xml`, `file_paths.xml`) copied onto a clean runner generated during CI. |
-| `.github/workflows/ci-release.yml` | Clean-room GitHub Actions workflow (`test` → 4 OS builds → partial-success `publish_release`). |
-| `test/app_meta_test.dart` | Unit tests verifying app metadata and semantic version comparison. |
+| `lib/services/browser_settings_service.dart` | JSON persistence for all user preferences. |
+| `lib/services/browser_storage_service.dart` | JSON persistence for bookmarks and up to 100 history items. |
+| `ci_overrides/android/` | Verified Android overrides (`AndroidManifest.xml`, `MainActivity.kt`, `file_paths.xml`). |
+| `ci_overrides/macos/` | Verified macOS overrides (`DebugProfile.entitlements`, `Release.entitlements`, `MainFlutterWindow.swift`). |
+| `.github/workflows/ci-release.yml` | Clean-room GitHub Actions pipeline (`test` → 4 OS builds → partial-success `publish_release`). |
+| `assets/icon/magic_browser_icon.png` | Custom app launcher icon. |
+| `assets/images/ntp_wallpaper.png` | Bundled offline alpine wallpaper for the New Tab Page. |
+| `test/app_meta_test.dart` | Unit tests for branding, repo ID, version, and semantic version comparison. |
 
 ---
 
-## 3. Core Engineering Standards
+## 3. Bug-Fixing Command & Code Runbook
 
-### Versioning Rule
-On every update, bump the version consistently across:
-1. `pubspec.yaml` (`version: X.Y.Z+BUILD`)
-2. `lib/config/app_meta.dart` (`version`, `buildNumber`)
-3. `test/app_meta_test.dart`
-4. `README.md` (Version Highlights table) and `DEVELOPER_GUIDE.md` (header + Release History)
+### A. Android — AGP 9 `proguard-android.txt` Error (`flutter_inappwebview_android`)
+Error: ``getDefaultProguardFile('proguard-android.txt') is no longer supported``
+```bash
+# macOS local fix
+sed -i '' 's/proguard-android\.txt/proguard-android-optimize.txt/g' \
+  "$HOME/.pub-cache/hosted/pub.dev/flutter_inappwebview_android-1.1.3/android/build.gradle"
 
-### FFmpeg 9.1 Notes (`ffmpeg_kit_flutter_new: ^6.0.0`)
-- Always use `scale=-2:<HEIGHT>` to preserve aspect ratio with even pixel widths required by `yuv420p`.
-- Never use deprecated `-vsync` (removed in FFmpeg 9.1; use `-fps_mode` if frame rate control is needed).
-- `FFmpegKitConfig.enableLogCallback(null)` returns `void` — do **not** `await` it.
+# Linux / CI fix (already included in .github/workflows/ci-release.yml)
+find "$HOME/.pub-cache/hosted/pub.dev" -path "*/flutter_inappwebview_android-*/android/build.gradle" \
+  -exec sed -i "s/proguard-android\.txt/proguard-android-optimize.txt/g" {} +
+```
 
-### Auto-Update Implementation Notes
-- **Windows**: Writes detached `magic_browser_update.ps1`, waits for PID exit, runs `Expand-Archive -Force`, relaunches `magic_browser.exe`.
-- **macOS**: Writes detached `magic_browser_update.sh`, waits for PID exit, runs `unzip -o`, calls `open -n`.
-- **Linux**: Writes detached `magic_browser_update.sh`, waits for PID exit, extracts `.tar.gz`, relaunches via `nohup`.
-- **Android**: Invokes `MethodChannel('com.shibaji.magic/updater')` (`installApk`) using `FileProvider` and `REQUEST_INSTALL_PACKAGES`. Android OS always enforces a one-tap user confirmation prompt.
+### B. Android — `compileSdk = 37` & `minSdk = 24` (`:app:checkReleaseAarMetadata`)
+- `permission_handler_android` requires `compileSdk = 37`.
+- `ffmpeg_kit_flutter_new: ^6.0.0` requires `minSdk = 24`.
+```bash
+# In android/app/build.gradle.kts:
+#   namespace = "com.shibaji.magic"
+#   applicationId = "com.shibaji.magic"
+#   compileSdk = 37
+#   minSdk = 24
+```
 
-### Platform CI Quirks Handled Automatically
-- **Android AGP 9.0**: Never commit a legacy `kotlinOptions` `build.gradle.kts` override; CI generates the fresh runner and patches `minSdk = 24`, `namespace`, and `applicationId` via `sed`.
-- **Maven Central `429`**: CI uses `gradle/actions/setup-gradle@v4` caching plus a 3-attempt retry loop.
-- **Windows MSVC 14.52**: CI injects `add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)` into `windows/CMakeLists.txt` for `flutter_inappwebview_windows`.
-- **Launcher Icons**: CI writes a per-platform temporary YAML config (`-f`) so each runner only generates icons for its own OS.
-- **Partial-Success Releases**: `publish_release` runs with `if: always()` whenever at least one OS build succeeds, attaching only completed artifacts and marking others `Pending / On Hold`.
+### C. Android Emulator — "Running multiple emulators with the same AVD"
+```bash
+killall -9 qemu-system-aarch64 2>/dev/null || true
+adb kill-server && adb start-server
+rm -f ~/.android/avd/<YOUR_AVD_NAME>.avd/*.lock
+```
+
+### D. Android Studio — Missing `sdk.dir` or Stale Runner
+```bash
+# Check android/local.properties contains both:
+#   flutter.sdk=/Users/shibaji/flutter
+#   sdk.dir=/Users/shibaji/Library/Android/sdk
+
+# Reset local Android runner cleanly:
+rm -rf android
+flutter create . --org com.shibaji --project-name magic_browser --platforms=android
+cp -r ci_overrides/android/* android/
+rm -f android/app/src/main/kotlin/com/shibaji/magic_browser/MainActivity.kt
+```
+
+### E. macOS — Broken CocoaPods / System Ruby 2.6 `nkf` Build Failure
+Never use `sudo brew` or system Ruby 2.6 `gem install cocoapods`. Remove leftover `.gem` shims and use Homebrew's CocoaPods:
+```bash
+rm -f ~/.gem/bin/pod ~/.gem/specifications/cocoapods-*.gemspec
+brew reinstall cocoapods
+brew link --overwrite cocoapods
+hash -r
+which pod && pod --version
+```
+
+### F. macOS — `SwiftCompile ... failed with exit code 0` / Stale DerivedData
+```bash
+flutter clean
+rm -rf macos/Pods macos/Podfile.lock ~/Library/Developer/Xcode/DerivedData/Runner-*
+flutter pub get
+cd macos && pod install && cd ..
+flutter run -d macos
+```
+
+### G. macOS — Webpages Not Loading & Hiding Extra Native Titlebar
+Ensure `ci_overrides/macos/*` is copied into `macos/`:
+```bash
+cp -r ci_overrides/macos/* macos/
+```
+- `DebugProfile.entitlements` & `Release.entitlements` must contain `<key>com.apple.security.network.client</key><true/>`.
+- `MainFlutterWindow.swift` applies:
+  ```swift
+  self.titleVisibility = .hidden
+  self.titlebarAppearsTransparent = true
+  self.styleMask.insert(.fullSizeContentView)
+  self.isMovableByWindowBackground = true
+  ```
+
+### H. Windows — MSVC 14.52 `<experimental/coroutine>` Error
+In `windows/CMakeLists.txt`, inject the macro **immediately after `project(...)`** (before `add_subdirectory(flutter)`):
+```cmake
+add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
+```
+*(Handled automatically in `.github/workflows/ci-release.yml`.)*
+
+### I. Git Push Rejected (`fetch first` / `non-fast-forward`)
+```bash
+# Safe force push when replacing remote with a fresh clean-room release:
+git push --force-with-lease origin main
+# or:
+git push -f origin main
+```
 
 ---
 
-## 4. Feature & Release History
+## 4. Google Play Store Publishing Guide (Step by Step)
 
+1. **Generate an Upload Keystore (keep secret & backed up):**
+   ```bash
+   keytool -genkey -v -keystore ~/magic-browser-upload.jks \
+     -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+   ```
+2. **Create `android/key.properties` (never commit to Git):**
+   ```properties
+   storePassword=YOUR_STORE_PASSWORD
+   keyPassword=YOUR_KEY_PASSWORD
+   keyAlias=upload
+   storeFile=/Users/shibaji/magic-browser-upload.jks
+   ```
+3. **Wire Release Signing in `android/app/build.gradle.kts`:** Load `key.properties` into `signingConfigs.create("release")` and assign `signingConfig = signingConfigs.getByName("release")` inside `buildTypes.release`.
+4. **Play Store Policy Cleanup (Important!):**
+   - **Remove `REQUEST_INSTALL_PACKAGES`** from the Play Store `AndroidManifest.xml` (Google Play strictly restricts self-updating APKs; Play Store handles app updates).
+   - Keep **in-app self-updater (`AutoUpdateService`) disabled** or pointing to Play Store for Play Store builds.
+   - Ensure store listing and video features clearly state **non-DRM / user-authorized direct streams only**.
+5. **Build the Signed App Bundle (`.aab`):**
+   ```bash
+   flutter clean
+   flutter pub get
+   flutter build appbundle --release
+   ```
+   Output: `build/app/outputs/bundle/release/app-release.aab`.
+6. **Upload to Google Play Console (`https://play.google.com/console`):**
+   - Pay one-time `$25` developer fee (if new account) & complete identity verification.
+   - Create App → Name: **Magic Browser**, Default Language, Type: **App**, Free.
+   - Complete **App Content**: Privacy Policy URL, Data Safety, Ads declaration, Content Rating (IARC), Target Audience.
+   - Complete **Store Listing**: 512×512 PNG icon, 1024×500 feature graphic, short & full description, phone screenshots (2–8).
+   - **Testing Requirement (Personal accounts created after Nov 2023):** Run a **Closed Testing** track with at least **12 opted-in testers for 14 continuous days** before applying for Production access.
+   - Create a **Production** release → Upload `app-release.aab` → Roll out!
+
+---
+
+## 5. Core Engineering Standards
+
+- **Versioning Rule**: Always bump version consistently across `pubspec.yaml`, `lib/config/app_meta.dart`, `test/app_meta_test.dart`, `README.md`, and `DEVELOPER_GUIDE.md`.
+- **FFmpeg 9.1**: Always use `scale=-2:<HEIGHT>` for even widths with `yuv420p`; avoid removed `-vsync` (use `-fps_mode`); never `await` `FFmpegKitConfig.enableLogCallback(null)`.
+- **Desktop WebView Safety**: Guard `PullToRefreshController`, `useShouldInterceptRequest`, and `useHybridComposition` to Android/mobile only so macOS/Windows/Linux never crash on startup.
+- **Docs Rule**: Keep launch/developer/bug-fix details in the main sections, and keep version update history **at the very end** of both `README.md` and `DEVELOPER_GUIDE.md`.
+
+---
+
+## 6. Version Updates & Release History
+
+- **`v1.0.21` (2026-12-23)**: Added cross-platform `VpnService` (`lib/services/vpn_service.dart`) and `VpnScreen` (`lib/screens/vpn_screen.dart`) supporting **Browser-Only** (`ProxyController` on Android + saved proxy config) and **Full-System** (`ci_overrides/android/.../MagicVpnService.kt` + `com.shibaji.magic/vpn` MethodChannel in `MainActivity.kt` + `BIND_VPN_SERVICE`/`FOREGROUND_SERVICE_SPECIAL_USE` in `AndroidManifest.xml`; `wg-quick`/`nmcli`/System VPN hooks on macOS/Linux/Windows; `.conf` export for iOS). Persisted VPN settings in `BrowserSettingsService` and exposed 1-tap controls in Settings & Shields panel.
+- **`v1.0.20` (2026-12-23)**: Added `LocalVideoPlayerScreen` (loopback HTTP `Range`/`206 Partial Content` streaming inside `InAppWebView` with speed controls `0.5×–2.0×`, zero new pub.dev plugins); added `formattedDownloadedMb`, `formattedTotalMb`, and `sizeSummary` getters on `DownloadTaskItem`; renamed local storage directory to `MagicBrowser/Downloads`; added `shareOrReveal()` in `DownloadManager` + native Android `shareFile` handler in `MainActivity.kt` (`FileProvider` + `Intent.ACTION_SEND`) and macOS/Windows/Linux folder reveal.
+- **`v1.0.19` (2026-12-23)**: Added cross-platform floating circular red Download button (`#FF3B30`) with multi-stream count badge visible only when non-DRM videos are detected; injected `kVideoSnifferUserScript` via `initialUserScripts` (`AT_DOCUMENT_START`); added `onLoadResource` hook for iOS/macOS/Windows/Android capture; upgraded `video_sniffer_js.dart` with `PerformanceResourceTiming`, `canplay`/`playing` listeners, and same-origin iframe scanning.
+- **`v1.0.18` (2026-12-23)**: Rebuilt `README.md` and `DEVELOPER_GUIDE.md` with complete launch details, full bug-fixing command/code runbook (AGP 9 ProGuard, `compileSdk 37`, AVD lock, CocoaPods/Ruby 2.6, SwiftCompile cache, macOS sandbox entitlements & titlebar, MSVC 14.52 CMake, Git force-push), and step-by-step Google Play Store publishing guide. All version updates placed at the end.
 - **`v1.0.17` (2026-12-23)**: Added `ci_overrides/macos/Runner/` (`DebugProfile.entitlements`, `Release.entitlements` with `com.apple.security.network.client`, and `MainFlutterWindow.swift` with `titleVisibility = .hidden` / `titlebarAppearsTransparent = true` / `fullSizeContentView`); added macOS traffic-light padding in Desktop tab strip; guarded `useShouldInterceptRequest`/`useHybridComposition` to Android only; added visible `onReceivedError` retry screen.
 - **`v1.0.16` (2026-12-23)**: Fixed startup blank-screen risk by guarding `PullToRefreshController` to mobile platforms only (`AppMeta.isMobilePlatform`), initializing the initial New Tab directly without `setState()` in `initState()`, and calling `settings.load()` asynchronously after `runApp()`.
 - **`v1.0.15` (2026-12-23)**: Complete Brave-style UI overhaul — replaced `NavigationRail`/`NavigationBar` shell in `HomeShell` with native full-screen browser chrome (`BrowserScreen` + `Navigator.push` routes for Downloads, Converter, Settings), added Desktop tab strip/bookmarks bar/inline Omnibox Shield & Video badges, Mobile top Omnibox + bottom browser bar, and new `NewTabPage` with bundled alpine wallpaper (`assets/images/ntp_wallpaper.png`) and frosted glass Stats / Media / Magic Shield cards.
 - **`v1.0.14` (2026-12-23)**: Set `compileSdk = 37` in `build_android` CI step to satisfy `permission_handler_android` AAR metadata requirement.
 - **`v1.0.13` (2026-12-23)**: Added `.gitignore` and `analysis_options.yaml`; patched `flutter_inappwebview_android` `proguard-android.txt` → `proguard-android-optimize.txt` for AGP 9 in CI; fixed Windows CMake `add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)` placement right after `project(...)`; added `NormalTheme` and `<queries>` to `ci_overrides/android/app/src/main/AndroidManifest.xml`.
-- **`v1.0.12` (2026-12-22)**: Reorganized `README.md` with the permanent GitHub Launching & Release Guide and expanded `DEVELOPER_GUIDE.md` with complete architecture, structure, standards, and trailing release history.
+- **`v1.0.12` (2026-12-22)**: Reorganized `README.md` with the permanent GitHub Launching & Release Guide and expanded `DEVELOPER_GUIDE.md`.
 - **`v1.0.11` (2026-12-22)**: Removed legacy `build.gradle.kts` override for AGP 9.0, added Windows MSVC 14.52 coroutine macro fix, enabled partial-success GitHub Releases (`Pending / On Hold` status table).
 - **`v1.0.10` (2026-12-22)**: Clean-room CI/CD overhaul using `ci_overrides/android/`, fresh runner generation per OS, Gradle cache + Maven `429` retry, per-OS icon configs, stale `widget_test.dart` cleanup.
-- **`v1.0.9` (2026-12-22)**: Fixed `flutter_launcher_icons` CI failure by scoping icon generation per OS job and adding `remove_alpha_ios: true`.
+- **`v1.0.9` (2026-12-22)**: Scoped `flutter_launcher_icons` generation per OS job and added `remove_alpha_ios: true`.
 - **`v1.0.8` (2026-12-22)**: Connected Auto-Update directly to `https://github.com/imshibaji/MagicBrowser` with platform-wise Download → Install → Restart.
 - **`v1.0.7` (2026-12-22)**: Fixed CI `flutter analyze` errors (multiline string escapes and `await` on void).
 - **`v1.0.6` (2026-12-22)**: Added GitHub Actions CI/CD, `AutoUpdateService`, and unit tests.
-- **`v1.0.5` (2026-12-22)**: Multi-platform adaptive `NavigationRail` / `NavigationBar` shell and package ID `com.shibaji.magic`.
+- **`v1.0.5` (2026-12-22)**: Initial multi-platform shell and package ID `com.shibaji.magic`.
 - **`v1.0.4` (2026-12-22)**: Magic Browser rebrand, custom launcher icon, Day/Night/Auto ThemeMode.
 - **`v1.0.3` (2026-12-22)**: Background Play, Android PiP + Auto-PiP, Find in Page, Reader Mode, Night Web, Pull-to-Refresh.

@@ -4,17 +4,20 @@ import '../config/app_meta.dart';
 import '../services/auto_update_service.dart';
 import '../services/browser_settings_service.dart';
 import '../services/download_manager.dart';
+import '../services/vpn_service.dart';
 import 'browser_screen.dart';
 import 'converter_screen.dart';
 import 'downloads_screen.dart';
 import 'settings_screen.dart';
+import 'vpn_screen.dart';
 
 /// Real full-screen browser shell without any NavigationRail or Bottom NavigationBar.
 /// Downloads, Video Converter, and Settings open cleanly on top like a real desktop/mobile browser.
 class HomeShell extends StatefulWidget {
   final BrowserSettingsService settings;
+  final VpnService vpnService;
 
-  const HomeShell({super.key, required this.settings});
+  const HomeShell({super.key, required this.settings, required this.vpnService});
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -147,11 +150,23 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  void _openVpnPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => VpnScreen(
+          settings: widget.settings,
+          vpnService: widget.vpnService,
+        ),
+      ),
+    );
+  }
+
   void _openSettingsPage() {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => SettingsScreen(
           settings: widget.settings,
+          vpnService: widget.vpnService,
           updater: _updater,
           onUpdateFound: _showUpdateDialog,
         ),
@@ -164,9 +179,11 @@ class _HomeShellState extends State<HomeShell> {
     return BrowserScreen(
       downloadManager: _downloadManager,
       settings: widget.settings,
+      vpnService: widget.vpnService,
       onOpenDownloadsTab: _openDownloadsPage,
       onOpenConverterTab: _openConverterPage,
       onOpenSettingsTab: _openSettingsPage,
+      onOpenVpnTab: _openVpnPage,
     );
   }
 }

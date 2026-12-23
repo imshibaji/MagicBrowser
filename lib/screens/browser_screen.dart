@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
@@ -10,6 +12,7 @@ import '../services/browser_storage_service.dart';
 import '../services/download_manager.dart';
 import '../services/pip_service.dart';
 import '../services/video_sniffer_js.dart';
+import '../services/vpn_service.dart';
 import 'new_tab_page.dart';
 
 const String kNewTabUrl = 'magic://newtab';
@@ -46,17 +49,21 @@ class BrowserTabModel {
 class BrowserScreen extends StatefulWidget {
   final DownloadManager downloadManager;
   final BrowserSettingsService settings;
+  final VpnService? vpnService;
   final VoidCallback onOpenDownloadsTab;
   final VoidCallback onOpenConverterTab;
   final VoidCallback onOpenSettingsTab;
+  final VoidCallback? onOpenVpnTab;
 
   const BrowserScreen({
     super.key,
     required this.downloadManager,
     required this.settings,
+    this.vpnService,
     required this.onOpenDownloadsTab,
     required this.onOpenConverterTab,
     required this.onOpenSettingsTab,
+    this.onOpenVpnTab,
   });
 
   @override
@@ -703,6 +710,48 @@ class _BrowserScreenState extends State<BrowserScreen>
                   value: s.httpsOnly,
                   onChanged: (v) async => s.setHttpsOnly(v),
                 ),
+                if (widget.vpnService != null)
+                  AnimatedBuilder(
+                    animation: widget.vpnService!,
+                    builder: (ctx, _) {
+                      final vpn = widget.vpnService!;
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.vpn_lock,
+                          color: vpn.isConnected ? Colors.green : Colors.grey,
+                        ),
+                        title: Text(
+                          vpn.isConnected
+                              ? 'Magic VPN: On (${vpn.activeScope.label})'
+                              : 'Magic VPN: Off',
+                        ),
+                        subtitle: Text(
+                          '${vpn.activeProtocol.label} • Tap to configure',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        trailing: Switch(
+                          value: vpn.isConnected,
+                          onChanged: vpn.isBusy
+                              ? null
+                              : (_) async {
+                                  if (vpn.isConnected) {
+                                    await vpn.disconnect();
+                                  } else if (vpn.hasValidConfiguration) {
+                                    await vpn.connect();
+                                  } else {
+                                    Navigator.pop(ctx);
+                                    widget.onOpenVpnTab?.call();
+                                  }
+                                },
+                        ),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          widget.onOpenVpnTab?.call();
+                        },
+                      );
+                    },
+                  ),
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton.icon(
@@ -1652,6 +1701,12 @@ class _BrowserScreenState extends State<BrowserScreen>
       key: ValueKey(t.id),
       initialUrlRequest: URLRequest(url: WebUri(t.url)),
       pullToRefreshController: _pullToRefreshController,
+      initialUserScripts: UnmodifiableListView<UserScript>([
+        UserScript(
+          source: kVideoSnifferUserScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        ),
+      ]),
       initialSettings: _buildWebViewSettings(
         isIncognito: t.isIncognito,
         settings: widget.settings,
@@ -1742,6 +1797,34 @@ class _BrowserScreenState extends State<BrowserScreen>
           setState(() {
             t.progress = 1.0;
             t.loadError = '${error.description} (${error.type.toNativeValue()})';
+          });
+        }
+      },
+      onLoadResource: (controller, resource) {
+        final rUrl = resource.url?.toString() ?? '';
+        final lower = rUrl.toLowerCase();
+        if (lower.startsWith('http') &&
+            (lower.contains('.mp4') ||
+                lower.contains('.webm') ||
+                lower.contains('.mkv') ||
+                lower.contains('.mov') ||
+                lower.contains('.m4v') ||
+                lower.contains('.m3u8') ||
+                lower.contains('.mpd'))) {
+          _registerDetectedVideo(t, {
+            'url': rUrl,
+            'title': t.title,
+            'pageUrl': t.url,
+            'streamType': lower.contains('.m3u8')
+                ? 'hls'
+                : (lower.contains('.mpd') ? 'dash' : 'direct'),
+            'mimeType': lower.contains('.webm')
+                ? 'video/webm'
+                : (lower.contains('.m3u8')
+                    ? 'application/x-mpegURL'
+                    : (lower.contains('.mpd')
+                        ? 'application/dash+xml'
+                        : 'video/mp4')),
           });
         }
       },
@@ -1840,7 +1923,69 @@ class _BrowserScreenState extends State<BrowserScreen>
       builder: (context, constraints) {
         final isDesktop = constraints.maxWidth >= 760;
 
+        final detectedCount = tab.isNewTab ? 0 : tab.detectedVideos.length;
+
         return Scaffold(
+          floatingActionButton: detectedCount > 0
+              ? Padding(
+                  padding: EdgeInsets.only(bottom: isDesktop ? 16 : 56),
+                  child: AnimatedScale(
+                    scale: 1.0,
+                    duration: const Duration(milliseconds: 220),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Material(
+                          color: const Color(0xFFFF3B30),
+                          shape: const CircleBorder(),
+                          elevation: 6,
+                          shadowColor: Colors.black54,
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: _showDetectedVideosSheet,
+                            child: const SizedBox(
+                              width: 56,
+                              height: 56,
+                              child: Icon(
+                                Icons.download_rounded,
+                                color: Colors.white,
+                                size: 30,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (detectedCount > 1)
+                          Positioned(
+                            right: -2,
+                            top: -2,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black87,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: Text(
+                                '$detectedCount',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                )
+              : null,
           body: Column(
             children: [
               if (isDesktop)

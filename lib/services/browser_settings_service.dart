@@ -46,6 +46,18 @@ class BrowserSettingsService extends ChangeNotifier {
   SearchEngine searchEngine = SearchEngine.brave;
   String defaultDownloadResolution = 'original'; // 'original' or '144p'..'2160p'
 
+  // Magic VPN (Browser-Only & Full-System)
+  bool vpnEnabled = false;
+  String vpnScope = 'browserOnly'; // 'browserOnly' | 'systemWide'
+  String vpnProtocol = 'socks5'; // 'socks5' | 'http' | 'wireguard'
+  String vpnServerName = '';
+  String vpnProxyHost = '';
+  String vpnProxyPort = '1080';
+  String vpnDns = '1.1.1.1';
+  String vpnWireGuardConfig = '';
+  bool vpnKillSwitch = false;
+  bool vpnAutoConnect = false;
+
   Future<File> _settingsFile() async {
     final dir = await getApplicationDocumentsDirectory();
     return File('${dir.path}/magic_browser_settings.json');
@@ -74,6 +86,16 @@ class BrowserSettingsService extends ChangeNotifier {
       searchEngine = SearchEngine.fromName(map['searchEngine']?.toString());
       defaultDownloadResolution =
           map['defaultDownloadResolution']?.toString() ?? 'original';
+      vpnEnabled = map['vpnEnabled'] as bool? ?? false;
+      vpnScope = map['vpnScope']?.toString() ?? 'browserOnly';
+      vpnProtocol = map['vpnProtocol']?.toString() ?? 'socks5';
+      vpnServerName = map['vpnServerName']?.toString() ?? '';
+      vpnProxyHost = map['vpnProxyHost']?.toString() ?? '';
+      vpnProxyPort = map['vpnProxyPort']?.toString() ?? '1080';
+      vpnDns = map['vpnDns']?.toString() ?? '1.1.1.1';
+      vpnWireGuardConfig = map['vpnWireGuardConfig']?.toString() ?? '';
+      vpnKillSwitch = map['vpnKillSwitch'] as bool? ?? false;
+      vpnAutoConnect = map['vpnAutoConnect'] as bool? ?? false;
       notifyListeners();
     } catch (_) {
       // Safe Brave-style defaults
@@ -97,6 +119,16 @@ class BrowserSettingsService extends ChangeNotifier {
         'autoCheckUpdates': autoCheckUpdates,
         'searchEngine': searchEngine.name,
         'defaultDownloadResolution': defaultDownloadResolution,
+        'vpnEnabled': vpnEnabled,
+        'vpnScope': vpnScope,
+        'vpnProtocol': vpnProtocol,
+        'vpnServerName': vpnServerName,
+        'vpnProxyHost': vpnProxyHost,
+        'vpnProxyPort': vpnProxyPort,
+        'vpnDns': vpnDns,
+        'vpnWireGuardConfig': vpnWireGuardConfig,
+        'vpnKillSwitch': vpnKillSwitch,
+        'vpnAutoConnect': vpnAutoConnect,
       }),
     );
     notifyListeners();
@@ -169,6 +201,46 @@ class BrowserSettingsService extends ChangeNotifier {
 
   Future<void> setDefaultDownloadResolution(String id) async {
     defaultDownloadResolution = id;
+    await _save();
+  }
+
+  Future<void> setVpnEnabled(bool v) async {
+    vpnEnabled = v;
+    await _save();
+  }
+
+  Future<void> setVpnScope(String scope) async {
+    vpnScope = scope;
+    await _save();
+  }
+
+  Future<void> setVpnProtocol(String protocol) async {
+    vpnProtocol = protocol;
+    await _save();
+  }
+
+  Future<void> setVpnKillSwitch(bool v) async {
+    vpnKillSwitch = v;
+    await _save();
+  }
+
+  Future<void> setVpnAutoConnect(bool v) async {
+    vpnAutoConnect = v;
+    await _save();
+  }
+
+  Future<void> saveVpnConfig({
+    required String serverName,
+    required String proxyHost,
+    required String proxyPort,
+    required String dns,
+    required String wireGuardConfig,
+  }) async {
+    vpnServerName = serverName;
+    vpnProxyHost = proxyHost;
+    vpnProxyPort = proxyPort;
+    vpnDns = dns;
+    vpnWireGuardConfig = wireGuardConfig;
     await _save();
   }
 }

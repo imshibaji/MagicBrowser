@@ -6,9 +6,12 @@ import '../models/video_models.dart';
 import '../services/auto_update_service.dart';
 import '../services/browser_settings_service.dart';
 import '../services/browser_storage_service.dart';
+import '../services/vpn_service.dart';
+import 'vpn_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   final BrowserSettingsService settings;
+  final VpnService? vpnService;
   final AutoUpdateService? updater;
   final void Function(UpdateInfo)? onUpdateFound;
   final VoidCallback? onDataCleared;
@@ -16,6 +19,7 @@ class SettingsScreen extends StatelessWidget {
   const SettingsScreen({
     super.key,
     required this.settings,
+    this.vpnService,
     this.updater,
     this.onUpdateFound,
     this.onDataCleared,
@@ -104,6 +108,68 @@ class SettingsScreen extends StatelessWidget {
                 value: settings.autoPipOnMinimize,
                 onChanged: settings.setAutoPipOnMinimize,
               ),
+              const Divider(),
+              const _SectionHeader('Magic VPN (Browser-Only / Full System)'),
+              if (vpnService != null)
+                AnimatedBuilder(
+                  animation: vpnService!,
+                  builder: (context, _) {
+                    final vpn = vpnService!;
+                    return Column(
+                      children: [
+                        SwitchListTile(
+                          secondary: Icon(
+                            Icons.vpn_lock,
+                            color: vpn.isConnected ? Colors.green : Colors.blueGrey,
+                          ),
+                          title: Text(
+                            vpn.isConnected
+                                ? 'VPN Enabled (${vpn.activeScope.label})'
+                                : 'VPN Disabled',
+                          ),
+                          subtitle: Text(vpn.statusMessage),
+                          value: vpn.isConnected,
+                          onChanged: vpn.isBusy
+                              ? null
+                              : (_) async {
+                                  if (vpn.isConnected) {
+                                    await vpn.disconnect();
+                                  } else if (vpn.hasValidConfiguration) {
+                                    await vpn.connect();
+                                  } else {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => VpnScreen(
+                                          settings: settings,
+                                          vpnService: vpn,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.tune),
+                          title: const Text('Configure VPN & Scope'),
+                          subtitle: Text(
+                            '${vpn.activeScope.label} • ${vpn.activeProtocol.label} • DNS ${settings.vpnDns}',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => VpnScreen(
+                                  settings: settings,
+                                  vpnService: vpn,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    );
+                  },
+                ),
               const Divider(),
               const _SectionHeader('Brave-Style Shields (Privacy)'),
               SwitchListTile(

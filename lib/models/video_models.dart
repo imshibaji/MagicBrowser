@@ -180,6 +180,39 @@ class DownloadTaskItem {
     final res = targetResolution?.id ?? 'Original';
     return '$customName ($res)';
   }
+
+  String get formattedDownloadedMb =>
+      (bytesDownloaded / (1024 * 1024)).toStringAsFixed(1);
+
+  String get formattedTotalMb =>
+      (totalBytes / (1024 * 1024)).toStringAsFixed(1);
+
+  String get sizeSummary {
+    if (status == TaskStatus.running) {
+      if (totalBytes > 0) {
+        return '$formattedDownloadedMb / $formattedTotalMb MB';
+      }
+      if (bytesDownloaded > 0) {
+        return '$formattedDownloadedMb MB';
+      }
+      final hint = video.contentLength?.trim();
+      return (hint != null && hint.isNotEmpty) ? hint : 'Calculating size...';
+    }
+    if (status == TaskStatus.converting) {
+      if (bytesDownloaded > 0) {
+        return 'Src $formattedDownloadedMb MB';
+      }
+      return 'Converting...';
+    }
+    if (bytesDownloaded > 0) {
+      return '$formattedDownloadedMb MB';
+    }
+    if (totalBytes > 0) {
+      return '$formattedTotalMb MB';
+    }
+    final hint = video.contentLength?.trim();
+    return (hint != null && hint.isNotEmpty) ? hint : 'Size pending';
+  }
 }
 
 class LocalMediaDetails {

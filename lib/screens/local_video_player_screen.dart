@@ -1,0 +1,334 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
+import '../models/video_models.dart';
+import '../services/download_manager.dart';
+
+/// Cross-platform built-in video player for downloaded files.
+/// Serves the local file over a temporary loopback HTTP server with full
+/// HTTP Range (206 Partial Content) support so seeking works smoothly across
+/// Android, iOS, Windows, macOS, and Linux without extra native plugins.
+class LocalVideoPlayerScreen extends StatefulWidget {
+  final DownloadTaskItem task;
+  final DownloadManager downloadManager;
+  final VoidCallback onConvertRequested;
+
+  const LocalVideoPlayerScreen({
+    super.key,
+    required this.task,
+    required this.downloadManager,
+    required this.onConvertRequested,
+  });
+
+  @override
+  State<LocalVideoPlayerScreen> createState() => _LocalVideoPlayerScreenState();
+}
+
+class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen> {
+  HttpServer? _server;
+  String? _playerUrl;
+  String? _error;
+  double _playbackRate = 1.0;
+  InAppWebViewController? _controller;
+
+  String _mimeForPath(String path) {
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.webm')) return 'video/webm';
+    if (lower.endsWith('.mkv')) return 'video/x-matroska';
+    if (lower.endsWith('.mov')) return 'video/quicktime';
+    return 'video/mp4';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _startLocalServer();
+  }
+
+  Future<void> _startLocalServer() async {
+    try {
+      final file = File(widget.task.outputPath);
+      if (!await file.exists()) {
+        setState(() => _error = 'Video file not found on device.');
+        return;
+      }
+
+      final fileLength = await file.length();
+      final mime = _mimeForPath(file.path);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      _server = server;
+
+      server.listen((HttpRequest request) async {
+        try {
+          if (request.uri.path == '/video') {
+            final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
+            request.response.headers.set(HttpHeaders.contentTypeHeader, mime);
+            request.response.headers
+                .set(HttpHeaders.acceptRangesHeader, 'bytes');
+
+            if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
+              final parts = rangeHeader.substring(6).split('-');
+              final start = int.tryParse(parts[0]) ?? 0;
+              final end = (parts.length > 1 && parts[1].isNotEmpty)
+                  ? (int.tryParse(parts[1]) ?? fileLength - 1)
+                  : fileLength - 1;
+              final safeEnd = end.clamp(start, fileLength - 1);
+              final chunkLen = (safeEnd - start) + 1;
+
+              request.response.statusCode = HttpStatus.partialContent;
+              request.response.headers.set(
+                HttpHeaders.contentRangeHeader,
+                'bytes $start-$safeEnd/$fileLength',
+              );
+              request.response.headers.contentLength = chunkLen;
+              await request.response.addStream(file.openRead(start, safeEnd + 1));
+            } else {
+              request.response.statusCode = HttpStatus.ok;
+              request.response.headers.contentLength = fileLength;
+              await request.response.addStream(file.openRead());
+            }
+          } else {
+            request.response.headers.contentType = ContentType.html;
+            request.response.write('''
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      max-height: 100vh;
+      object-fit: contain;
+      background: #000;
+    }
+  </style>
+</head>
+<body>
+  <video id="player" src="/video" controls autoplay playsinline preload="metadata"></video>
+</body>
+</html>
+''');
+          }
+          await request.response.close();
+        } catch (_) {
+          try {
+            await request.response.close();
+          } catch (_) {}
+        }
+      });
+
+      if (!mounted) return;
+      setState(() {
+        _playerUrl = 'http://127.0.0.1:${server.port}/';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'Could not start player: $e');
+    }
+  }
+
+  Future<void> _setSpeed(double rate) async {
+    setState(() => _playbackRate = rate);
+    await _controller?.evaluateJavascript(
+      source:
+          'const v = document.getElementById("player"); if (v) v.playbackRate = $rate;',
+    );
+  }
+
+  @override
+  void dispose() {
+    _server?.close(force: true);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final task = widget.task;
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF111216),
+        foregroundColor: Colors.white,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              task.displayLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+            Text(
+              '${task.sizeSummary} • ${task.video.typeBadge}',
+              style: const TextStyle(fontSize: 11, color: Colors.white70),
+            ),
+          ],
+        ),
+        actions: [
+          PopupMenuButton<double>(
+            tooltip: 'Playback speed',
+            initialValue: _playbackRate,
+            onSelected: _setSpeed,
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 0.5, child: Text('0.5×')),
+              PopupMenuItem(value: 0.75, child: Text('0.75×')),
+              PopupMenuItem(value: 1.0, child: Text('1.0× (Normal)')),
+              PopupMenuItem(value: 1.25, child: Text('1.25×')),
+              PopupMenuItem(value: 1.5, child: Text('1.5×')),
+              PopupMenuItem(value: 2.0, child: Text('2.0×')),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Center(
+                child: Text(
+                  '${_playbackRate}×',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: _error != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.redAccent),
+                      ),
+                    ),
+                  )
+                : _playerUrl == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : InAppWebView(
+                        initialUrlRequest: URLRequest(url: WebUri(_playerUrl!)),
+                        initialSettings: InAppWebViewSettings(
+                          javaScriptEnabled: true,
+                          mediaPlaybackRequiresUserGesture: false,
+                          allowsInlineMediaPlayback: true,
+                        ),
+                        onWebViewCreated: (c) => _controller = c,
+                      ),
+          ),
+          Container(
+            color: const Color(0xFF14151A),
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+            child: SafeArea(
+              top: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Saved: ${task.outputPath}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Colors.white54),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.tonalIcon(
+                        onPressed: () async {
+                          final msg =
+                              await widget.downloadManager.shareOrReveal(task);
+                          if (!context.mounted || msg == null) return;
+                          ScaffoldMessenger.of(context)
+                              .showSnackBar(SnackBar(content: Text(msg)));
+                        },
+                        icon: const Icon(Icons.share, size: 18),
+                        label: const Text('Share / Folder'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final err =
+                              await widget.downloadManager.saveToGallery(task);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                err ?? 'Saved to Gallery (Magic Browser)',
+                              ),
+                            ),
+                          );
+                        },
+                        icon: Icon(
+                          task.savedToGallery
+                              ? Icons.check_circle
+                              : Icons.photo_library_outlined,
+                          size: 18,
+                          color: Colors.white,
+                        ),
+                        label: Text(
+                          task.savedToGallery ? 'Saved' : 'Gallery',
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          widget.onConvertRequested();
+                        },
+                        icon: const Icon(
+                          Icons.high_quality_outlined,
+                          size: 18,
+                          color: Colors.white,
+                        ),
+                        label: const Text(
+                          'Convert',
+                          style: TextStyle(color: Colors.white),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Copy file path',
+                        icon: const Icon(
+                          Icons.copy_rounded,
+                          size: 18,
+                          color: Colors.white70,
+                        ),
+                        onPressed: () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: task.outputPath),
+                          );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('File path copied')),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -3,18 +3,30 @@ import 'package:flutter/material.dart';
 import 'config/app_meta.dart';
 import 'screens/home_shell.dart';
 import 'services/browser_settings_service.dart';
+import 'services/vpn_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = BrowserSettingsService();
-  runApp(MagicBrowserApp(settings: settings));
-  settings.load();
+  final vpnService = VpnService(settings: settings);
+  runApp(MagicBrowserApp(settings: settings, vpnService: vpnService));
+  settings.load().then((_) async {
+    await vpnService.syncNativeStatus();
+    if (settings.vpnAutoConnect && vpnService.hasValidConfiguration) {
+      await vpnService.connect();
+    }
+  });
 }
 
 class MagicBrowserApp extends StatelessWidget {
   final BrowserSettingsService settings;
+  final VpnService vpnService;
 
-  const MagicBrowserApp({super.key, required this.settings});
+  const MagicBrowserApp({
+    super.key,
+    required this.settings,
+    required this.vpnService,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -39,7 +51,7 @@ class MagicBrowserApp extends StatelessWidget {
             ),
             useMaterial3: true,
           ),
-          home: HomeShell(settings: settings),
+          home: HomeShell(settings: settings, vpnService: vpnService),
         );
       },
     );

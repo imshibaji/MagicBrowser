@@ -7,6 +7,7 @@ import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit_config.dart';
 import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:ffmpeg_kit_flutter_new/session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -14,6 +15,8 @@ import '../models/video_models.dart';
 import 'video_converter_service.dart';
 
 class DownloadManager extends ChangeNotifier {
+  static const MethodChannel _platformChannel =
+      MethodChannel('com.shibaji.magic/updater');
   final Dio _dio = Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 20),
@@ -34,7 +37,7 @@ class DownloadManager extends ChangeNotifier {
 
   Future<Directory> getDownloadsDirectory() async {
     final baseDir = await getApplicationDocumentsDirectory();
-    final dir = Directory('${baseDir.path}/vidbrowser_downloads');
+    final dir = Directory('${baseDir.path}/MagicBrowser/Downloads');
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }
@@ -318,6 +321,51 @@ class DownloadManager extends ChangeNotifier {
       return null;
     } catch (e) {
       return 'Could not save to gallery: $e';
+    }
+  }
+
+  /// Shares the downloaded video via the native Android share sheet (so the
+  /// user can copy/send it to any app, Drive, or folder) or reveals it inside
+  /// the OS file manager on macOS, Windows, and Linux.
+  Future<String?> shareOrReveal(DownloadTaskItem task) async {
+    final file = File(task.outputPath);
+    if (!await file.exists()) {
+      return 'File not found at: ${task.outputPath}';
+    }
+    try {
+      if (Platform.isAndroid) {
+        final lower = task.outputPath.toLowerCase();
+        final mimeType = lower.endsWith('.webm')
+            ? 'video/webm'
+            : lower.endsWith('.mkv')
+                ? 'video/x-matroska'
+                : lower.endsWith('.mov')
+                    ? 'video/quicktime'
+                    : 'video/mp4';
+        await _platformChannel.invokeMethod<void>(
+          'shareFile',
+          {
+            'path': task.outputPath,
+            'mimeType': mimeType,
+          },
+        );
+        return null;
+      }
+      if (Platform.isMacOS) {
+        await Process.run('open', ['-R', task.outputPath]);
+        return 'Revealed in Finder';
+      }
+      if (Platform.isWindows) {
+        await Process.run('explorer', ['/select,', task.outputPath]);
+        return 'Revealed in File Explorer';
+      }
+      if (Platform.isLinux) {
+        await Process.run('xdg-open', [file.parent.path]);
+        return 'Opened folder';
+      }
+      return 'Saved locally at: ${task.outputPath}';
+    } catch (e) {
+      return 'Could not share or reveal file: $e';
     }
   }
 }

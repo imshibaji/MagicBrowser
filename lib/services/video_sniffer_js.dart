@@ -1,8 +1,11 @@
-/// JavaScript injected into InAppWebView to detect playable non-DRM videos.
+/// JavaScript injected into InAppWebView to detect playable non-DRM videos
+/// across Android, iOS, Windows, macOS, and Linux.
 ///
 /// Observes:
 ///  1. HTML5 `<video>` and `<source>` tags (including dynamically added nodes)
 ///  2. `window.fetch` and `XMLHttpRequest` requests matching video MIME/ext
+///  3. `performance.getEntriesByType('resource')` for streams loaded early
+///  4. Same-origin `<iframe>` video elements
 ///
 /// Intentionally skips `blob:` / EME DRM-protected streams (Widevine/FairPlay).
 const String kVideoSnifferUserScript = r'''
@@ -81,23 +84,63 @@ const String kVideoSnifferUserScript = r'''
     } catch (e) {}
   }
 
-  function scanDom() {
-    document.querySelectorAll('video').forEach(scanVideoElement);
+  function scanDocument(doc) {
+    try {
+      if (!doc || !doc.querySelectorAll) return;
+      doc.querySelectorAll('video').forEach(scanVideoElement);
+      doc.querySelectorAll('iframe').forEach((frame) => {
+        try {
+          if (frame.contentDocument) scanDocument(frame.contentDocument);
+        } catch (e) {
+          // Cross-origin iframe ignored safely
+        }
+      });
+    } catch (e) {}
   }
 
-  // Listen to playback & metadata events
-  document.addEventListener('loadedmetadata', (e) => {
-    if (e.target && e.target.tagName === 'VIDEO') scanVideoElement(e.target);
-  }, true);
+  function scanPerformanceResources() {
+    try {
+      if (!window.performance || !performance.getEntriesByType) return;
+      const entries = performance.getEntriesByType('resource');
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const rUrl = entry && entry.name;
+        if (isValidUrl(rUrl) && videoExtRegex.test(rUrl)) {
+          reportVideo({
+            url: rUrl,
+            title: document.title || 'Web Video',
+            pageUrl: window.location.href,
+            streamType: guessStreamType(rUrl, ''),
+            mimeType: rUrl.toLowerCase().includes('.webm') ? 'video/webm' : 'video/mp4',
+          });
+        }
+      }
+    } catch (e) {}
+  }
 
-  document.addEventListener('play', (e) => {
-    if (e.target && e.target.tagName === 'VIDEO') scanVideoElement(e.target);
-  }, true);
+  function scanAll() {
+    scanDocument(document);
+    scanPerformanceResources();
+  }
+
+  // Listen to playback & metadata events (capture phase)
+  ['loadedmetadata', 'loadeddata', 'canplay', 'play', 'playing'].forEach((evt) => {
+    document.addEventListener(evt, (e) => {
+      if (e.target && e.target.tagName === 'VIDEO') scanVideoElement(e.target);
+    }, true);
+  });
 
   // Observe dynamically injected <video> tags
-  const observer = new MutationObserver(() => scanDom());
+  const observer = new MutationObserver(() => scanDocument(document));
   if (document.documentElement) {
     observer.observe(document.documentElement, { childList: true, subtree: true });
+  } else {
+    document.addEventListener('DOMContentLoaded', () => {
+      if (document.documentElement) {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+      scanAll();
+    });
   }
 
   // Hook fetch()
@@ -150,7 +193,8 @@ const String kVideoSnifferUserScript = r'''
     return origOpen.call(this, method, url, ...rest);
   };
 
-  setTimeout(scanDom, 800);
-  setTimeout(scanDom, 2500);
+  setTimeout(scanAll, 500);
+  setTimeout(scanAll, 1500);
+  setTimeout(scanAll, 3500);
 })();
 ''';
