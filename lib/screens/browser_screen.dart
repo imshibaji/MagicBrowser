@@ -32,6 +32,9 @@ class BrowserTabModel {
   bool hasLoadedWebView;
   String? loadError;
   String? groupName;
+  bool isVideoPlaying;
+  int? playingVideoWidth;
+  int? playingVideoHeight;
   InAppWebViewController? controller;
   final Map<String, DetectedVideo> detectedVideos = {};
 
@@ -46,6 +49,9 @@ class BrowserTabModel {
     this.nightMode = false,
     this.hasLoadedWebView = false,
     this.groupName,
+    this.isVideoPlaying = false,
+    this.playingVideoWidth,
+    this.playingVideoHeight,
   });
 
   bool get isNewTab => url == kNewTabUrl || url.isEmpty;
@@ -139,7 +145,7 @@ class _BrowserScreenState extends State<BrowserScreen>
   }
 
   Future<bool> _enterVideoPipForActiveTab() async {
-    if (!AppMeta.isAndroid) return false;
+    if (!AppMeta.isAndroid || !_activeTab.isVideoPlaying) return false;
     int? vw;
     int? vh;
     try {
@@ -147,23 +153,23 @@ class _BrowserScreenState extends State<BrowserScreen>
         source:
             'window.__vidBrowserEnterVideoPip ? window.__vidBrowserEnterVideoPip() : null;',
       );
-      if (result is Map) {
-        vw = (result['width'] as num?)?.toInt();
-        vh = (result['height'] as num?)?.toInt();
+      if (result is! Map) {
+        // No actively playing video frame found -> do NOT enter PiP on normal webpages
+        return false;
       }
-    } catch (_) {}
-
-    // Fallback to detected video metadata if JS returned nothing
-    if ((vw == null || vh == null) && _activeTab.detectedVideos.isNotEmpty) {
-      final first = _activeTab.detectedVideos.values.first;
-      vw = first.width;
-      vh = first.height;
+      vw = (result['width'] as num?)?.toInt();
+      vh = (result['height'] as num?)?.toInt();
+    } catch (_) {
+      return false;
     }
+
+    vw ??= _activeTab.playingVideoWidth ?? 16;
+    vh ??= _activeTab.playingVideoHeight ?? 9;
 
     if (mounted) setState(() => _isInPipMode = true);
     final ok = await PipService.enterNativePip(
-      videoWidth: vw ?? 16,
-      videoHeight: vh ?? 9,
+      videoWidth: vw,
+      videoHeight: vh,
     );
     if (!ok && mounted) {
       setState(() => _isInPipMode = false);
@@ -186,7 +192,7 @@ class _BrowserScreenState extends State<BrowserScreen>
     }
     if (state == AppLifecycleState.inactive &&
         widget.settings.autoPipOnMinimize &&
-        _activeTab.detectedVideos.isNotEmpty &&
+        _activeTab.isVideoPlaying &&
         !_isInPipMode) {
       _enterVideoPipForActiveTab();
     } else if (state == AppLifecycleState.resumed && _isInPipMode) {
@@ -358,6 +364,16 @@ class _BrowserScreenState extends State<BrowserScreen>
   }
 
   Future<void> _triggerPipMode() async {
+    if (!_activeTab.isVideoPlaying) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Play a video first to enable Picture-in-Picture'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
     final nativeEntered = await _enterVideoPipForActiveTab();
     if (nativeEntered) return;
 
@@ -1965,6 +1981,27 @@ class _BrowserScreenState extends State<BrowserScreen>
           },
         );
         controller.addJavaScriptHandler(
+          handlerName: 'onVideoPlaybackChanged',
+          callback: (args) {
+            if (args.isNotEmpty && args.first is Map && mounted) {
+              final m = args.first as Map;
+              final playing = m['isPlaying'] == true;
+              final w = (m['width'] as num?)?.toInt();
+              final h = (m['height'] as num?)?.toInt();
+              if (t.isVideoPlaying != playing ||
+                  (w != null && w > 0 && t.playingVideoWidth != w) ||
+                  (h != null && h > 0 && t.playingVideoHeight != h)) {
+                setState(() {
+                  t.isVideoPlaying = playing;
+                  if (w != null && w > 0) t.playingVideoWidth = w;
+                  if (h != null && h > 0) t.playingVideoHeight = h;
+                });
+              }
+            }
+            return null;
+          },
+        );
+        controller.addJavaScriptHandler(
           handlerName: 'onContextMenuRequested',
           callback: (args) {
             if (args.isNotEmpty && args.first is Map && mounted) {
@@ -2022,6 +2059,9 @@ class _BrowserScreenState extends State<BrowserScreen>
           t.loadError = null;
           if (t == _activeTab) _syncUrlController(t);
           t.detectedVideos.clear();
+          t.isVideoPlaying = false;
+          t.playingVideoWidth = null;
+          t.playingVideoHeight = null;
         });
       },
       onTitleChanged: (controller, title) {

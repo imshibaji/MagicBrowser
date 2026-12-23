@@ -190,16 +190,17 @@ const String kVideoSnifferUserScript = r'''
     return reportedMeta.size;
   };
 
-  // Find active / largest visible <video> player & isolate it for Android PiP
+  // Find ONLY an actively playing <video> element (never triggers on normal webpages)
   function findActiveVideo() {
     const videos = Array.from(document.querySelectorAll('video'));
     if (!videos.length) return null;
-    // Prefer actively playing video with non-zero dimensions
-    const playing = videos.filter((v) => !v.paused && !v.ended && v.readyState >= 2);
-    const pool = playing.length ? playing : videos;
-    let best = pool[0];
+    const playing = videos.filter(
+      (v) => !v.paused && !v.ended && v.readyState >= 2 && v.currentTime > 0
+    );
+    if (!playing.length) return null;
+    let best = playing[0];
     let bestArea = 0;
-    for (const v of pool) {
+    for (const v of playing) {
       const rect = v.getBoundingClientRect();
       const area = rect.width * rect.height;
       if (area >= bestArea) {
@@ -208,6 +209,19 @@ const String kVideoSnifferUserScript = r'''
       }
     }
     return best;
+  }
+
+  function notifyPlaybackState() {
+    try {
+      const active = findActiveVideo();
+      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
+        window.flutter_inappwebview.callHandler('onVideoPlaybackChanged', {
+          isPlaying: !!active,
+          width: active ? (active.videoWidth || Math.round(active.getBoundingClientRect().width) || 16) : 0,
+          height: active ? (active.videoHeight || Math.round(active.getBoundingClientRect().height) || 9) : 0,
+        });
+      }
+    } catch (e) {}
   }
 
   window.__vidBrowserGetActiveVideo = function() {
@@ -236,6 +250,16 @@ const String kVideoSnifferUserScript = r'''
     window.__vbPipSavedBodyOverflow = document.body ? (document.body.style.overflow || '') : '';
     document.documentElement.style.overflow = 'hidden';
     if (document.body) document.body.style.overflow = 'hidden';
+    let backdrop = document.getElementById('__vb_pip_backdrop');
+    if (!backdrop) {
+      backdrop = document.createElement('div');
+      backdrop.id = '__vb_pip_backdrop';
+      backdrop.setAttribute(
+        'style',
+        'position:fixed !important; inset:0 !important; width:100vw !important; height:100vh !important; background:#000 !important; z-index:2147483646 !important;'
+      );
+      document.documentElement.appendChild(backdrop);
+    }
     v.setAttribute(
       'style',
       'position:fixed !important; top:0 !important; left:0 !important; ' +
@@ -263,6 +287,8 @@ const String kVideoSnifferUserScript = r'''
         }
       }
       document.documentElement.style.overflow = window.__vbPipSavedOverflow || '';
+      const backdrop = document.getElementById('__vb_pip_backdrop');
+      if (backdrop) backdrop.remove();
       if (document.body) {
         document.body.style.overflow = window.__vbPipSavedBodyOverflow || '';
       }
@@ -271,9 +297,12 @@ const String kVideoSnifferUserScript = r'''
     window.__vbPipSavedStyle = null;
   };
 
-  ['loadedmetadata', 'loadeddata', 'canplay', 'play', 'playing', 'resize'].forEach((evt) => {
+  ['loadedmetadata', 'loadeddata', 'canplay', 'play', 'playing', 'pause', 'ended', 'emptied', 'resize'].forEach((evt) => {
     document.addEventListener(evt, (e) => {
-      if (e.target && e.target.tagName === 'VIDEO') scanVideoElement(e.target);
+      if (e.target && e.target.tagName === 'VIDEO') {
+        scanVideoElement(e.target);
+        notifyPlaybackState();
+      }
     }, true);
   });
 
