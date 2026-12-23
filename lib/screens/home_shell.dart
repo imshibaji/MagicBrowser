@@ -9,6 +9,8 @@ import 'converter_screen.dart';
 import 'downloads_screen.dart';
 import 'settings_screen.dart';
 
+/// Real full-screen browser shell without any NavigationRail or Bottom NavigationBar.
+/// Downloads, Video Converter, and Settings open cleanly on top like a real desktop/mobile browser.
 class HomeShell extends StatefulWidget {
   final BrowserSettingsService settings;
 
@@ -21,8 +23,6 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   final DownloadManager _downloadManager = DownloadManager();
   final AutoUpdateService _updater = AutoUpdateService();
-  int _currentIndex = 0;
-  String? _converterPreselectedPath;
 
   @override
   void initState() {
@@ -55,7 +55,9 @@ class _HomeShellState extends State<HomeShell> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Current: ${AppMeta.fullVersion} • Source: ${AppMeta.githubRepo}'),
+                Text(
+                  'Current: ${AppMeta.fullVersion} • Source: ${AppMeta.githubRepo}',
+                ),
                 const SizedBox(height: 8),
                 Text(
                   info.releaseNotes,
@@ -90,7 +92,8 @@ class _HomeShellState extends State<HomeShell> {
                       : () async {
                           setDialogState(() {
                             downloading = true;
-                            statusText = 'Downloading ${info.assetName ?? ''}...';
+                            statusText =
+                                'Downloading ${info.assetName ?? ''}...';
                           });
                           final path = await _updater.downloadUpdateAsset(
                             info,
@@ -122,175 +125,48 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  void _openDownloadsTab() {
-    setState(() => _currentIndex = 1);
+  void _openDownloadsPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DownloadsScreen(
+          downloadManager: _downloadManager,
+          onConvertRequested: _openConverterPage,
+        ),
+      ),
+    );
   }
 
-  void _openSettingsTab() {
-    setState(() => _currentIndex = 3);
+  void _openConverterPage([String? preselectedPath]) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ConverterScreen(
+          downloadManager: _downloadManager,
+          preselectedPath: preselectedPath,
+        ),
+      ),
+    );
   }
 
-  void _openConverterForFile(String path) {
-    setState(() {
-      _converterPreselectedPath = path;
-      _currentIndex = 2;
-    });
+  void _openSettingsPage() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SettingsScreen(
+          settings: widget.settings,
+          updater: _updater,
+          onUpdateFound: _showUpdateDialog,
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      BrowserScreen(
-        downloadManager: _downloadManager,
-        settings: widget.settings,
-        onOpenDownloadsTab: _openDownloadsTab,
-        onOpenSettingsTab: _openSettingsTab,
-      ),
-      DownloadsScreen(
-        downloadManager: _downloadManager,
-        onConvertRequested: _openConverterForFile,
-      ),
-      ConverterScreen(
-        downloadManager: _downloadManager,
-        preselectedPath: _converterPreselectedPath,
-      ),
-      SettingsScreen(
-        settings: widget.settings,
-        updater: _updater,
-        onUpdateFound: _showUpdateDialog,
-      ),
-    ];
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isWide = constraints.maxWidth >= 800;
-        final isExtended = constraints.maxWidth >= 1150;
-
-        if (isWide) {
-          return Scaffold(
-            body: Row(
-              children: [
-                NavigationRail(
-                  selectedIndex: _currentIndex,
-                  extended: isExtended,
-                  minExtendedWidth: 196,
-                  onDestinationSelected: (idx) =>
-                      setState(() => _currentIndex = idx),
-                  leading: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: isExtended
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: Image.asset(
-                                  'assets/icon/magic_browser_icon.png',
-                                  width: 28,
-                                  height: 28,
-                                  errorBuilder: (_, __, ___) => const Icon(
-                                    Icons.shield,
-                                    color: Colors.deepOrange,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              const Text(
-                                AppMeta.appName,
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
-                            ],
-                          )
-                        : ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Image.asset(
-                              'assets/icon/magic_browser_icon.png',
-                              width: 30,
-                              height: 30,
-                              errorBuilder: (_, __, ___) => const Icon(
-                                Icons.shield,
-                                color: Colors.deepOrange,
-                              ),
-                            ),
-                          ),
-                  ),
-                  trailing: Expanded(
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: IconButton(
-                          tooltip: 'Toggle Day / Night',
-                          icon: Icon(
-                            Theme.of(context).brightness == Brightness.dark
-                                ? Icons.light_mode
-                                : Icons.dark_mode,
-                          ),
-                          onPressed: widget.settings.toggleDayNight,
-                        ),
-                      ),
-                    ),
-                  ),
-                  destinations: const [
-                    NavigationRailDestination(
-                      icon: Icon(Icons.public),
-                      label: Text('Browser'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.download),
-                      label: Text('Downloads'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.high_quality),
-                      label: Text('Converter'),
-                    ),
-                    NavigationRailDestination(
-                      icon: Icon(Icons.settings),
-                      label: Text('Settings'),
-                    ),
-                  ],
-                ),
-                const VerticalDivider(width: 1),
-                Expanded(
-                  child: IndexedStack(
-                    index: _currentIndex,
-                    children: pages,
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-
-        return Scaffold(
-          body: IndexedStack(
-            index: _currentIndex,
-            children: pages,
-          ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _currentIndex,
-            onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.public),
-                label: 'Browser',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.download),
-                label: 'Downloads',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.high_quality),
-                label: 'Converter',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.settings),
-                label: 'Settings',
-              ),
-            ],
-          ),
-        );
-      },
+    return BrowserScreen(
+      downloadManager: _downloadManager,
+      settings: widget.settings,
+      onOpenDownloadsTab: _openDownloadsPage,
+      onOpenConverterTab: _openConverterPage,
+      onOpenSettingsTab: _openSettingsPage,
     );
   }
 }

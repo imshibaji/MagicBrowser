@@ -1,9 +1,9 @@
-# Developer Guide — Magic Browser (`v1.0.14`)
+# Developer Guide — Magic Browser (`v1.0.15`)
 
 - **App Name:** Magic Browser
 - **Package / Bundle ID:** `com.shibaji.magic`
 - **GitHub Repository:** `https://github.com/imshibaji/MagicBrowser`
-- **Current Version:** `1.0.14+15`
+- **Current Version:** `1.0.15+16`
 - **Target Platforms:** Android (`minSdk 24+`), iOS (`15.0+`), Windows, macOS, Linux
 
 For GitHub Actions launching and release instructions, see [`README.md`](README.md).
@@ -87,6 +87,7 @@ On every update, bump the version consistently across:
 
 ## 4. Feature & Release History
 
+- **`v1.0.15` (2026-12-23)**: Complete Brave-style UI overhaul — replaced `NavigationRail`/`NavigationBar` shell in `HomeShell` with native full-screen browser chrome (`BrowserScreen` + `Navigator.push` routes for Downloads, Converter, Settings), added Desktop tab strip/bookmarks bar/inline Omnibox Shield & Video badges, Mobile top Omnibox + bottom browser bar, and new `NewTabPage` with bundled alpine wallpaper (`assets/images/ntp_wallpaper.png`) and frosted glass Stats / Media / Magic Shield cards.
 - **`v1.0.14` (2026-12-23)**: Set `compileSdk = 37` in `build_android` CI step to satisfy `permission_handler_android` AAR metadata requirement.
 - **`v1.0.13` (2026-12-23)**: Added `.gitignore` and `analysis_options.yaml`; patched `flutter_inappwebview_android` `proguard-android.txt` → `proguard-android-optimize.txt` for AGP 9 in CI; fixed Windows CMake `add_compile_definitions(_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)` placement right after `project(...)`; added `NormalTheme` and `<queries>` to `ci_overrides/android/app/src/main/AndroidManifest.xml`.
 - **`v1.0.12` (2026-12-22)**: Reorganized `README.md` with the permanent GitHub Launching & Release Guide and expanded `DEVELOPER_GUIDE.md` with complete architecture, structure, standards, and trailing release history.

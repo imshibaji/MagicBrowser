@@ -63,7 +63,6 @@ jobs:
           cp -r ci_overrides/android/* android/
           rm -f android/app/src/main/kotlin/com/shibaji/magic_browser/MainActivity.kt
           sed -i 's/compileSdk = .*/compileSdk = 37/' android/app/build.gradle.kts
-          sed -i 's/compileSdk = .*/compileSdk = 37/' android/app/build.gradle.kts
           sed -i 's/minSdk = .*/minSdk = 24/' android/app/build.gradle.kts
           sed -i 's/namespace = ".*"/namespace = "com.shibaji.magic"/' android/app/build.gradle.kts
           sed -i 's/applicationId = ".*"/applicationId = "com.shibaji.magic"/' android/app/build.gradle.kts

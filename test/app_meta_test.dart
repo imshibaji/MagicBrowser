@@ -7,14 +7,14 @@ void main() {
     expect(AppMeta.appName, 'Magic Browser');
     expect(AppMeta.packageName, 'com.shibaji.magic');
     expect(AppMeta.githubRepo, 'imshibaji/MagicBrowser');
-    expect(AppMeta.version, '1.0.14');
+    expect(AppMeta.version, '1.0.15');
   });
 
   test('AutoUpdateService semantic version comparison works', () {
-    expect(AutoUpdateService.isNewerVersion('1.0.14', 'v1.0.15'), isTrue);
-    expect(AutoUpdateService.isNewerVersion('1.0.14', '1.1.0'), isTrue);
-    expect(AutoUpdateService.isNewerVersion('1.0.14', '2.0.0'), isTrue);
-    expect(AutoUpdateService.isNewerVersion('1.0.14', '1.0.14'), isFalse);
-    expect(AutoUpdateService.isNewerVersion('1.0.14', '1.0.13'), isFalse);
+    expect(AutoUpdateService.isNewerVersion('1.0.15', 'v1.0.16'), isTrue);
+    expect(AutoUpdateService.isNewerVersion('1.0.15', '1.1.0'), isTrue);
+    expect(AutoUpdateService.isNewerVersion('1.0.15', '2.0.0'), isTrue);
+    expect(AutoUpdateService.isNewerVersion('1.0.15', '1.0.15'), isFalse);
+    expect(AutoUpdateService.isNewerVersion('1.0.15', '1.0.14'), isFalse);
   });
 }
