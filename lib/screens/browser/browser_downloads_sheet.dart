@@ -6,15 +6,6 @@ extension _BrowserDownloadsSheetExt on _BrowserScreenState {
       source: 'if (window.__vidBrowserScanNow) window.__vidBrowserScanNow();',
     );
     final list = _activeTab.detectedVideos.values.toList().reversed.toList();
-    final groupedClips = <String, List<DetectedVideo>>{};
-    for (final v in list) {
-      if (v.isDrmProtected || v.isAudio) continue;
-      final key = _normalizeGroupTitle(v.title);
-      groupedClips.putIfAbsent(key, () => []).add(v);
-    }
-    final multiPartGroups = groupedClips.entries
-        .where((e) => e.value.length >= 2)
-        .toList();
 
     showModalBottomSheet(
       context: context,
@@ -82,92 +73,6 @@ extension _BrowserDownloadsSheetExt on _BrowserScreenState {
                       ],
                     ),
                   ),
-                ],
-                if (multiPartGroups.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  ...multiPartGroups.map((entry) {
-                    final clips = entry.value.reversed.toList();
-                    final totalSec = clips.fold<double>(
-                      0,
-                      (sum, c) => sum + (c.durationSeconds ?? 0),
-                    );
-                    final knownDurCount =
-                        clips.where((c) => (c.durationSeconds ?? 0) > 0).length;
-                    final durText = totalSec > 0
-                        ? ' • Total ${DetectedVideo(url: '', title: '', pageUrl: '', streamType: StreamType.direct, durationSeconds: totalSec).durationLabel}${knownDurCount < clips.length ? '+' : ''}'
-                        : ' • Auto-merge total length';
-                    final groupLabel = clips.first.title;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .primaryContainer
-                              .withValues(alpha: 0.55),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .primary
-                                .withValues(alpha: 0.35),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.playlist_play_rounded,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${clips.length} clips matched$durText',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                  Text(
-                                    groupLabel,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.grey,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            FilledButton.icon(
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                widget.downloadManager.mergeMultipleVideos(
-                                  clips: clips,
-                                  customName: groupLabel,
-                                );
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      'Merging ${clips.length} clips in background',
-                                    ),
-                                  ),
-                                );
-                              },
-                              icon: const Icon(Icons.merge_type, size: 18),
-                              label: const Text('Merge All'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }),
                 ],
                 const SizedBox(height: 12),
                 Expanded(
@@ -327,6 +232,17 @@ extension _BrowserDownloadsSheetExt on _BrowserScreenState {
                                                 spacing: 6,
                                                 runSpacing: 4,
                                                 children: [
+                                                  _streamMetaChip(
+                                                    context,
+                                                    Icons.video_file_outlined,
+                                                    v.typeBadge,
+                                                  ),
+                                                  if ((Uri.tryParse(v.url)?.host ?? '').isNotEmpty)
+                                                    _streamMetaChip(
+                                                      context,
+                                                      Icons.public_rounded,
+                                                      Uri.tryParse(v.url)!.host.replaceFirst(RegExp(r'^www\.'), ''),
+                                                    ),
                                                   _streamMetaChip(
                                                     context,
                                                     Icons.hd_outlined,

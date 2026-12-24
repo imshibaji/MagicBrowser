@@ -336,41 +336,6 @@ extension _BrowserWebViewExt on _BrowserScreenState {
           }
         } catch (_) {}
       },
-      onEnterFullscreen: (controller) async {
-        if (!Platform.isAndroid && !Platform.isIOS) return;
-        // Let native WebView attach fullscreen SurfaceView before rotating
-        await Future<void>.delayed(const Duration(milliseconds: 220));
-        if (!mounted) return;
-        try {
-          final res = await controller.evaluateJavascript(
-            source:
-                'window.__vidBrowserGetActiveVideo ? window.__vidBrowserGetActiveVideo() : null;',
-          );
-          if (res is Map) {
-            final w = (res['width'] as num?)?.toDouble() ?? 0;
-            final h = (res['height'] as num?)?.toDouble() ?? 0;
-            if (w > 0 && h > 0) {
-              if ((w / h) >= 1.15) {
-                await SystemChrome.setPreferredOrientations([
-                  DeviceOrientation.landscapeLeft,
-                  DeviceOrientation.landscapeRight,
-                ]);
-              } else {
-                await SystemChrome.setPreferredOrientations([
-                  DeviceOrientation.portraitUp,
-                ]);
-              }
-            }
-          }
-        } catch (_) {}
-      },
-      onExitFullscreen: (controller) async {
-        if (!Platform.isAndroid && !Platform.isIOS) return;
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-        try {
-          await SystemChrome.setPreferredOrientations([]);
-        } catch (_) {}
-      },
       shouldInterceptRequest: (controller, request) async {
         final reqUrl = request.url.toString();
         if (widget.settings.adBlockEnabled &&

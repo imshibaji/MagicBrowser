@@ -38,8 +38,6 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
   Timer? _positionTimer;
   double _positionSeconds = 0;
   double _durationSeconds = 0;
-  bool _isLandscape = false;
-  bool _isRotating = false;
   bool _isDisposed = false;
   int _webViewGeneration = 0;
 
@@ -64,75 +62,9 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
     // Keep WebView widget tree stable during native orientation transitions.
   }
 
-  Future<void> _applyOrientation({required bool landscape}) async {
-    if (_isDisposed || _isRotating) return;
-    _isRotating = true;
-    _isLandscape = landscape;
-    try {
-      if (Platform.isAndroid || Platform.isIOS) {
-        if (landscape) {
-          await SystemChrome.setEnabledSystemUIMode(
-            SystemUiMode.immersiveSticky,
-          );
-          await SystemChrome.setPreferredOrientations([
-            DeviceOrientation.landscapeLeft,
-            DeviceOrientation.landscapeRight,
-          ]);
-        } else {
-          await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-          await SystemChrome.setPreferredOrientations([
-            DeviceOrientation.portraitUp,
-          ]);
-        }
-      }
-    } catch (_) {
-      // Ignore transient platform orientation failures.
-    } finally {
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-      _isRotating = false;
-    }
-    if (mounted) setState(() {});
-  }
 
-  Future<void> _toggleRotation() async {
-    await _applyOrientation(landscape: !_isLandscape);
-  }
 
-  Future<void> _restoreOrientations() async {
-    if (!Platform.isAndroid && !Platform.isIOS) return;
-    try {
-      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      await SystemChrome.setPreferredOrientations([]);
-    } catch (_) {}
-  }
 
-  Future<void> _autoRotateForVideo() async {
-    try {
-      final res = await _controller?.evaluateJavascript(
-        source: '''
-(function() {
-  var v = document.querySelector('video');
-  if (!v) return null;
-  return { w: v.videoWidth || 0, h: v.videoHeight || 0 };
-})();
-''',
-      );
-      if (res is Map) {
-        final w = (res['w'] as num?)?.toDouble() ?? 0;
-        final h = (res['h'] as num?)?.toDouble() ?? 0;
-        if (w > 0 && h > 0) {
-          final isWide = (w / h) >= 1.15;
-          await _applyOrientation(landscape: isWide);
-          return;
-        }
-      }
-    } catch (_) {}
-    final vw = (widget.task.video.width ?? 0).toDouble();
-    final vh = (widget.task.video.height ?? 0).toDouble();
-    if (vw > 0 && vh > 0) {
-      await _applyOrientation(landscape: (vw / vh) >= 1.15);
-    }
-  }
 
   Future<void> _startLocalServer() async {
     try {
@@ -227,7 +159,7 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
   void _startPositionPolling() {
     _positionTimer?.cancel();
     _positionTimer = Timer.periodic(const Duration(milliseconds: 600), (_) async {
-      if (_isDisposed || !mounted || _isRotating || _controller == null) return;
+      if (_isDisposed || !mounted || _controller == null) return;
       try {
         final result = await _controller?.evaluateJavascript(
           source:
@@ -296,7 +228,6 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
     WidgetsBinding.instance.removeObserver(this);
     _positionTimer?.cancel();
     _controller = null;
-    _restoreOrientations();
     _server?.close(force: true);
     super.dispose();
   }
@@ -330,11 +261,6 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
                 ],
               ),
               actions: [
-                IconButton(
-                  tooltip: 'Rotate to Landscape',
-                  icon: const Icon(Icons.screen_rotation_rounded),
-                  onPressed: _toggleRotation,
-                ),
                 PopupMenuButton<double>(
                   tooltip: 'Playback speed',
                   initialValue: _playbackRate,
@@ -409,14 +335,6 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
                                 },
                                 onRenderProcessGone: (c, _) async {
                                   await _recoverFromRendererCrash();
-                                },
-                                onEnterFullscreen: (c) async {
-                                  await Future<void>.delayed(const Duration(milliseconds: 220));
-                                  await _autoRotateForVideo();
-                                },
-                                onExitFullscreen: (c) async {
-                                  await Future<void>.delayed(const Duration(milliseconds: 120));
-                                  await _applyOrientation(landscape: false);
                                 },
                               ),
                             ),
