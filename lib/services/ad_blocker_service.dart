@@ -282,7 +282,7 @@ class AdBlockerService {
 
     setTimeout(removeHijackOverlays, 600);
     setTimeout(removeHijackOverlays, 2000);
-    document.addEventListener('click', () => setTimeout(removeHijackOverlays, 150), true);
+    let __vbOverlayTs = 0; document.addEventListener('click', () => { const now = Date.now(); if (now - __vbOverlayTs > 1500) { __vbOverlayTs = now; setTimeout(removeHijackOverlays, 250); } }, true);
   })();
   ''';
 }

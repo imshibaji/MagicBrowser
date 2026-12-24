@@ -149,48 +149,71 @@ extension _BrowserMobileChromeExt on _BrowserScreenState {
                     t.status == TaskStatus.queued)
                 .length;
             return Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
                 IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Back (Undo)',
+                  icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+                  onPressed: () async {
+                    final ctrl = tab.controller;
+                    if (ctrl != null && await ctrl.canGoBack()) {
+                      await ctrl.goBack();
+                    } else if (!tab.isNewTab) {
+                      _navigateToInput(kNewTabUrl);
+                    }
+                  },
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: 'Forward (Redo)',
+                  icon: const Icon(Icons.arrow_forward_ios, size: 18),
+                  onPressed: () async {
+                    final ctrl = tab.controller;
+                    if (ctrl != null && await ctrl.canGoForward()) {
+                      await ctrl.goForward();
+                    }
+                  },
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
                   tooltip: 'Home / Browser',
                   icon: const Icon(Icons.home_outlined, size: 22),
                   onPressed: () => _navigateToInput(kNewTabUrl),
                 ),
                 IconButton(
-                  tooltip: 'Back',
-                  icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-                  onPressed: () => tab.controller?.goBack(),
-                ),
-                IconButton(
+                  visualDensity: VisualDensity.compact,
                   tooltip: 'Downloads',
                   onPressed: widget.onOpenDownloadsTab,
                   icon: Badge(
                     isLabelVisible: activeDl > 0,
                     label: Text('$activeDl', style: const TextStyle(fontSize: 9)),
-                    child: const Icon(Icons.download_rounded, size: 23),
+                    child: const Icon(Icons.download_rounded, size: 22),
                   ),
                 ),
                 IconButton(
+                  visualDensity: VisualDensity.compact,
                   tooltip: 'Tabs (${_tabs.length})',
                   onPressed: _showTabsSheet,
                   icon: Container(
-                    width: 22,
-                    height: 22,
+                    width: 21,
+                    height: 21,
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
                       border: Border.all(
                         width: 1.7,
                         color: Theme.of(context).iconTheme.color ?? Colors.grey,
                       ),
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(5),
                     ),
                     child: Text(
                       '${_tabs.length}',
-                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
+                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
                     ),
                   ),
                 ),
                 IconButton(
+                  visualDensity: VisualDensity.compact,
                   tooltip: 'Menu',
                   icon: const Icon(Icons.more_vert, size: 22),
                   onPressed: _showBrowserMenu,

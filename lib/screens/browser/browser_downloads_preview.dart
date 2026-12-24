@@ -149,10 +149,12 @@ extension _BrowserDownloadsPreviewExt on _BrowserScreenState {
                           if (!mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
+                              behavior: SnackBarBehavior.floating,
+                              margin: const EdgeInsets.fromLTRB(12, 0, 12, 60),
                               content: const Text(
                                 'Download started in background',
                               ),
-                              duration: const Duration(seconds: 3),
+                              duration: const Duration(seconds: 2),
                               action: SnackBarAction(
                                 label: 'View',
                                 onPressed: widget.onOpenDownloadsTab,

@@ -229,9 +229,12 @@ extension _BrowserWebViewExt on _BrowserScreenState {
       },
       onLoadStop: (controller, url) async {
         _pullToRefreshController?.endRefreshing();
-        await controller.evaluateJavascript(
-          source: kVideoSnifferUserScript,
+        final hasSniffer = await controller.evaluateJavascript(
+          source: '!!window.__vidBrowserSnifferInstalled',
         );
+        if (hasSniffer != true) {
+          await controller.evaluateJavascript(source: kVideoSnifferUserScript);
+        }
         if (widget.settings.backgroundPlayEnabled) {
           await controller.evaluateJavascript(
             source: BackgroundMediaJs.keepPlayingInBackgroundScript,
@@ -243,9 +246,12 @@ extension _BrowserWebViewExt on _BrowserScreenState {
           );
         }
         try {
-          await controller.evaluateJavascript(
-            source: kContextMenuUserScript,
+          final hasCtx = await controller.evaluateJavascript(
+            source: '!!window.__vbContextMenuInstalled',
           );
+          if (hasCtx != true) {
+            await controller.evaluateJavascript(source: kContextMenuUserScript);
+          }
         } catch (_) {}
         if (widget.settings.adBlockEnabled || widget.settings.blockPopups) {
           try {

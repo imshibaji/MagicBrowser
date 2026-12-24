@@ -227,12 +227,42 @@ class _BrowserScreenState extends State<BrowserScreen>
 
         final detectedCount = tab.isNewTab ? 0 : tab.detectedVideos.length;
 
-        return Scaffold(
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) async {
+            if (didPop) return;
+            if (_showFindBar) {
+              _activeTab.controller?.clearMatches();
+              _findController.clear();
+              setState(() {
+                _showFindBar = false;
+                _findMatches = 0;
+                _findActiveMatch = 0;
+              });
+              return;
+            }
+            final ctrl = _activeTab.controller;
+            if (!_activeTab.isNewTab && ctrl != null) {
+              try {
+                if (await ctrl.canGoBack()) {
+                  await ctrl.goBack();
+                  return;
+                }
+              } catch (_) {}
+              _navigateToInput(kNewTabUrl);
+              return;
+            }
+            if (_tabs.length > 1) {
+              _closeTab(_activeTabIndex);
+            }
+          },
+          child: Scaffold(
           body: Column(
             children: [
               (isDesktop
                     ? _buildDesktopChrome(context, tab)
                     : _buildMobileTopBar(context, tab)),
+              _buildBackgroundDownloadBar(),
               if (_showFindBar)
                 Material(
                   elevation: 2,
@@ -390,10 +420,10 @@ class _BrowserScreenState extends State<BrowserScreen>
                   },
                 ),
               ),
-              _buildBackgroundDownloadBar(),
               if (!isDesktop) _buildMobileBottomBar(context, tab),
             ],
           ),
+        ),
         );
       },
     );
