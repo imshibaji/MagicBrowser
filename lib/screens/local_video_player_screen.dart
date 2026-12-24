@@ -61,16 +61,7 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
   @override
   void didChangeMetrics() {
     super.didChangeMetrics();
-    if (_isDisposed || !mounted) return;
-    // Track actual device orientation safely without fighting WebView fullscreen.
-    final view = WidgetsBinding.instance.platformDispatcher.views.firstOrNull;
-    if (view == null) return;
-    final sz = view.physicalSize;
-    final nowLandscape = sz.width > sz.height;
-    if (nowLandscape != _isLandscape) {
-      _isLandscape = nowLandscape;
-      if (mounted) setState(() {});
-    }
+    // Keep WebView widget tree stable during native orientation transitions.
   }
 
   Future<void> _applyOrientation({required bool landscape}) async {
@@ -317,9 +308,7 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
     return Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: false,
-      appBar: _isLandscape
-          ? null
-          : AppBar(
+      appBar: AppBar(
               backgroundColor: const Color(0xFF111216),
               foregroundColor: Colors.white,
               title: Column(
@@ -422,38 +411,21 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
                                   await _recoverFromRendererCrash();
                                 },
                                 onEnterFullscreen: (c) async {
+                                  await Future<void>.delayed(const Duration(milliseconds: 220));
                                   await _autoRotateForVideo();
                                 },
                                 onExitFullscreen: (c) async {
+                                  await Future<void>.delayed(const Duration(milliseconds: 120));
                                   await _applyOrientation(landscape: false);
                                 },
                               ),
                             ),
-                            if (_isLandscape)
-                              Positioned(
-                                top: 10,
-                                right: 12,
-                                child: SafeArea(
-                                  child: Material(
-                                    color: Colors.black54,
-                                    shape: const CircleBorder(),
-                                    child: IconButton(
-                                      tooltip: 'Rotate to Portrait',
-                                      icon: const Icon(
-                                        Icons.stay_current_portrait_rounded,
-                                        color: Colors.white,
-                                      ),
-                                      onPressed: _toggleRotation,
-                                    ),
-                                  ),
-                                ),
-                              ),
+
                           ],
                         ),
             ),
           ),
-          if (!_isLandscape)
-            Container(
+          Container(
               color: const Color(0xFF14151A),
               padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
               child: SafeArea(

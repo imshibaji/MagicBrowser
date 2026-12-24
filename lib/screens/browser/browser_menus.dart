@@ -90,15 +90,6 @@ extension _BrowserMenusExt on _BrowserScreenState {
                 ),
                 ListTile(
                   dense: true,
-                  leading: const Icon(Icons.picture_in_picture_alt),
-                  title: const Text('Picture-in-Picture (PiP)'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _triggerPipMode();
-                  },
-                ),
-                ListTile(
-                  dense: true,
                   leading: const Icon(Icons.search),
                   title: const Text('Find in page'),
                   onTap: () {

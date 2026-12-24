@@ -6,9 +6,8 @@ import 'package:magic_browser/services/video_sniffer_js.dart';
 
 void main() {
   group('BackgroundMediaJs', () {
-    test('contains background play, PiP, reader mode, and night mode scripts', () {
+    test('contains background play, reader mode, and night mode scripts', () {
       expect(BackgroundMediaJs.keepPlayingInBackgroundScript, contains('visibilitychange'));
-      expect(BackgroundMediaJs.triggerVideoPipScript, contains('video'));
       expect(BackgroundMediaJs.toggleReaderModeScript, contains('style'));
       expect(BackgroundMediaJs.toggleNightModeScript, contains('style'));
     });

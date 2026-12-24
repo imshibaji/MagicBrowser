@@ -36,7 +36,6 @@ class BrowserSettingsService extends ChangeNotifier {
 
   // Mobile Media & Playback Features
   bool backgroundPlayEnabled = true;
-  bool autoPipOnMinimize = true;
 
   // General (defaults to Desktop mode on Windows/macOS/Linux)
   bool javascriptEnabled = true;
@@ -77,7 +76,6 @@ class BrowserSettingsService extends ChangeNotifier {
       httpsOnly = map['httpsOnly'] as bool? ?? true;
       sendDoNotTrack = map['sendDoNotTrack'] as bool? ?? true;
       backgroundPlayEnabled = map['backgroundPlayEnabled'] as bool? ?? true;
-      autoPipOnMinimize = map['autoPipOnMinimize'] as bool? ?? true;
       javascriptEnabled = map['javascriptEnabled'] as bool? ?? true;
       desktopModeDefault =
           map['desktopModeDefault'] as bool? ?? AppMeta.isDesktopPlatform;
@@ -112,7 +110,6 @@ class BrowserSettingsService extends ChangeNotifier {
         'httpsOnly': httpsOnly,
         'sendDoNotTrack': sendDoNotTrack,
         'backgroundPlayEnabled': backgroundPlayEnabled,
-        'autoPipOnMinimize': autoPipOnMinimize,
         'javascriptEnabled': javascriptEnabled,
         'desktopModeDefault': desktopModeDefault,
         'nightModeWebDefault': nightModeWebDefault,
@@ -169,10 +166,6 @@ class BrowserSettingsService extends ChangeNotifier {
     await _save();
   }
 
-  Future<void> setAutoPipOnMinimize(bool v) async {
-    autoPipOnMinimize = v;
-    await _save();
-  }
 
   Future<void> setJavascriptEnabled(bool v) async {
     javascriptEnabled = v;

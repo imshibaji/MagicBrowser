@@ -104,7 +104,7 @@ extension _DownloadDirectChunkedExt on DownloadManager {
           ? (remaining / task.speedBytesPerSec).ceil()
           : null;
       final parts = <String>[
-        '$DownloadManager._chunkCount×',
+        '${DownloadManager._chunkCount}×',
         '${task.formattedDownloadedMb} / ${task.formattedTotalMb} MB',
         if (task.speedLabel.isNotEmpty) task.speedLabel,
         if (task.etaLabel.isNotEmpty) task.etaLabel,
@@ -159,7 +159,7 @@ extension _DownloadDirectChunkedExt on DownloadManager {
       }
 
       // Merge all part files sequentially into task.outputPath
-      task.statusMessage = 'Merging $DownloadManager._chunkCount sections...';
+      task.statusMessage = 'Merging ${DownloadManager._chunkCount} sections...';
       _emitChange();
 
       final outFile = File(task.outputPath);
@@ -196,17 +196,26 @@ extension _DownloadDirectChunkedExt on DownloadManager {
         task.statusMessage = task.bytesDownloaded > 0
             ? 'Paused at ${task.formattedDownloadedMb} MB'
             : 'Paused';
+        _emitChange();
+        _scheduleQueueSave();
+        _processQueue();
       } else if (CancelToken.isCancel(e)) {
         task.status = TaskStatus.cancelled;
         task.statusMessage = 'Cancelled';
+        _emitChange();
+        _scheduleQueueSave();
+        _processQueue();
       } else {
-        task.status = TaskStatus.failed;
-        task.statusMessage =
-            'Failed (${e.response?.statusCode ?? e.type.name}) — tap Update URL or Retry';
+        // Automatic single-connection fallback (handles servers rejecting Range/206 or 4 parallel sockets)
+        await _deleteChunks(task);
+        task.statusMessage = 'Switching to direct stream...';
+        _emitChange();
+        await _downloadDirectFile(
+          task,
+          finalOutputPath: finalOutputPath,
+          resumeFromExisting: false,
+        );
       }
-      _emitChange();
-      _scheduleQueueSave();
-      _processQueue();
     } catch (e) {
       _cancelTokensFor(task.id, 'Chunk error');
       task.speedBytesPerSec = 0;

@@ -9,8 +9,8 @@ class AppMeta {
 
   static const String appName = 'Magic Browser';
   static const String packageName = 'com.shibaji.magic';
-  static const String version = '1.0.51';
-  static const int buildNumber = 52;
+  static const String version = '1.0.53';
+  static const int buildNumber = 54;
   static const String fullVersion = 'v$version+$buildNumber';
   static const String homeUrl = 'https://search.brave.com';
 

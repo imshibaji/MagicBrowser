@@ -18,7 +18,7 @@ void main() {
       );
       await tester.pump();
       expect(find.text('APPEARANCE (DAY / NIGHT)'), findsOneWidget);
-      expect(find.text('BACKGROUND PLAY & PIP'), findsOneWidget);
+      expect(find.text('BACKGROUND PLAY'), findsOneWidget);
       expect(find.text('MAGIC VPN (BROWSER-ONLY / FULL SYSTEM)'), findsOneWidget);
     });
   });

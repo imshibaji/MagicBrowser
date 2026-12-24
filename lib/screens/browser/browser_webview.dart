@@ -47,6 +47,11 @@ extension _BrowserWebViewExt on _BrowserScreenState {
             source: AdBlockerService.youtubeAdCleanupJs,
             injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
           ),
+        if (widget.settings.adBlockEnabled || widget.settings.blockPopups)
+          UserScript(
+            source: AdBlockerService.popupAndRedirectShieldJs,
+            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          ),
         UserScript(
           source: kContextMenuUserScript,
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
@@ -242,6 +247,13 @@ extension _BrowserWebViewExt on _BrowserScreenState {
             source: kContextMenuUserScript,
           );
         } catch (_) {}
+        if (widget.settings.adBlockEnabled || widget.settings.blockPopups) {
+          try {
+            await controller.evaluateJavascript(
+              source: AdBlockerService.popupAndRedirectShieldJs,
+            );
+          } catch (_) {}
+        }
         if (widget.settings.adBlockEnabled) {
           final removed = await controller.evaluateJavascript(
             source: AdBlockerService.cosmeticCleanupJs,
@@ -326,6 +338,9 @@ extension _BrowserWebViewExt on _BrowserScreenState {
       },
       onEnterFullscreen: (controller) async {
         if (!Platform.isAndroid && !Platform.isIOS) return;
+        // Let native WebView attach fullscreen SurfaceView before rotating
+        await Future<void>.delayed(const Duration(milliseconds: 220));
+        if (!mounted) return;
         try {
           final res = await controller.evaluateJavascript(
             source:
@@ -351,7 +366,10 @@ extension _BrowserWebViewExt on _BrowserScreenState {
       },
       onExitFullscreen: (controller) async {
         if (!Platform.isAndroid && !Platform.isIOS) return;
-        await SystemChrome.setPreferredOrientations([]);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        try {
+          await SystemChrome.setPreferredOrientations([]);
+        } catch (_) {}
       },
       shouldInterceptRequest: (controller, request) async {
         final reqUrl = request.url.toString();

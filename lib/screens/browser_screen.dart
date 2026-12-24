@@ -17,7 +17,6 @@ import '../services/context_menu_js.dart';
 import '../services/browser_settings_service.dart';
 import '../services/browser_storage_service.dart';
 import '../services/download_manager.dart';
-import '../services/pip_service.dart';
 import '../services/video_sniffer_js.dart';
 import '../services/vpn_service.dart';
 import 'history_cache_screen.dart';
@@ -124,7 +123,6 @@ class _BrowserScreenState extends State<BrowserScreen>
   bool _showFindBar = false;
   bool _isContextMenuOpen = false;
   DateTime? _lastContextMenuAt;
-  bool _isInPipMode = false;
   double? _fabLeft;
   double? _fabTop;
   int _findMatches = 0;
@@ -177,52 +175,8 @@ class _BrowserScreenState extends State<BrowserScreen>
       );
       }
     });
-    PipService.listenToPipChanges((inPip) async {
-      if (!mounted) return;
-      setState(() => _isInPipMode = inPip);
-      if (!inPip) {
-        await _activeTab.controller?.evaluateJavascript(
-          source: 'if (window.__vidBrowserExitVideoPip) window.__vidBrowserExitVideoPip();',
-        );
-      }
-    });
   }
 
-  Future<bool> _enterVideoPipForActiveTab() async {
-    if (!AppMeta.isAndroid || !_activeTab.isVideoPlaying) return false;
-    int? vw;
-    int? vh;
-    try {
-      final result = await _activeTab.controller?.evaluateJavascript(
-        source:
-            'window.__vidBrowserEnterVideoPip ? window.__vidBrowserEnterVideoPip() : null;',
-      );
-      if (result is! Map) {
-        // No actively playing video frame found -> do NOT enter PiP on normal webpages
-        return false;
-      }
-      vw = (result['width'] as num?)?.toInt();
-      vh = (result['height'] as num?)?.toInt();
-    } catch (_) {
-      return false;
-    }
-
-    vw ??= _activeTab.playingVideoWidth ?? 16;
-    vh ??= _activeTab.playingVideoHeight ?? 9;
-
-    if (mounted) setState(() => _isInPipMode = true);
-    final ok = await PipService.enterNativePip(
-      videoWidth: vw,
-      videoHeight: vh,
-    );
-    if (!ok && mounted) {
-      setState(() => _isInPipMode = false);
-      await _activeTab.controller?.evaluateJavascript(
-        source: 'if (window.__vidBrowserExitVideoPip) window.__vidBrowserExitVideoPip();',
-      );
-    }
-    return ok;
-  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -244,22 +198,11 @@ class _BrowserScreenState extends State<BrowserScreen>
         }
       }
     }
-    if (state == AppLifecycleState.inactive &&
-        widget.settings.autoPipOnMinimize &&
-        _activeTab.isVideoPlaying &&
-        !_isInPipMode) {
-      _enterVideoPipForActiveTab();
-    } else if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed) {
       BackgroundMediaService.stop();
       _activeTab.controller?.evaluateJavascript(
         source: 'window.__vbIsAppBackgrounded = false;',
       );
-      if (_isInPipMode) {
-        if (mounted) setState(() => _isInPipMode = false);
-        _activeTab.controller?.evaluateJavascript(
-          source: 'if (window.__vidBrowserExitVideoPip) window.__vidBrowserExitVideoPip();',
-        );
-      }
     }
   }
 
@@ -287,8 +230,7 @@ class _BrowserScreenState extends State<BrowserScreen>
         return Scaffold(
           body: Column(
             children: [
-              if (!_isInPipMode)
-                (isDesktop
+              (isDesktop
                     ? _buildDesktopChrome(context, tab)
                     : _buildMobileTopBar(context, tab)),
               if (_showFindBar)
@@ -374,7 +316,7 @@ class _BrowserScreenState extends State<BrowserScreen>
                                 .toList(),
                           ),
                         ),
-                        if (detectedCount > 0 && !_isInPipMode)
+                        if (detectedCount > 0)
                           Positioned(
                             left: left,
                             top: top,
@@ -448,8 +390,8 @@ class _BrowserScreenState extends State<BrowserScreen>
                   },
                 ),
               ),
-              if (!_isInPipMode) _buildBackgroundDownloadBar(),
-              if (!isDesktop && !_isInPipMode) _buildMobileBottomBar(context, tab),
+              _buildBackgroundDownloadBar(),
+              if (!isDesktop) _buildMobileBottomBar(context, tab),
             ],
           ),
         );

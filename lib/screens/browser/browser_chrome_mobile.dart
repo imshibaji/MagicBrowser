@@ -139,53 +139,65 @@ extension _BrowserMobileChromeExt on _BrowserScreenState {
             ),
           ),
         ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            IconButton(
-              tooltip: 'Back',
-              icon: const Icon(Icons.arrow_back_ios_new, size: 18),
-              onPressed: () => tab.controller?.goBack(),
-            ),
-            IconButton(
-              tooltip: 'Forward',
-              icon: const Icon(Icons.arrow_forward_ios, size: 18),
-              onPressed: () => tab.controller?.goForward(),
-            ),
-            IconButton(
-              tooltip: 'New tab',
-              icon: const Icon(Icons.add_circle_outline, size: 24),
-              onPressed: () => _createNewTab(isIncognito: false),
-            ),
-            IconButton(
-              tooltip: 'Tabs (${_tabs.length})',
-              onPressed: _showTabsSheet,
-              icon: Container(
-                width: 24,
-                height: 24,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  border: Border.all(
-                    width: 1.7,
-                    color: Theme.of(context).iconTheme.color ?? Colors.grey,
-                  ),
-                  borderRadius: BorderRadius.circular(6),
+        child: AnimatedBuilder(
+          animation: widget.downloadManager,
+          builder: (context, _) {
+            final activeDl = widget.downloadManager.tasks
+                .where((t) =>
+                    t.status == TaskStatus.running ||
+                    t.status == TaskStatus.converting ||
+                    t.status == TaskStatus.queued)
+                .length;
+            return Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                IconButton(
+                  tooltip: 'Home / Browser',
+                  icon: const Icon(Icons.home_outlined, size: 22),
+                  onPressed: () => _navigateToInput(kNewTabUrl),
                 ),
-                child: Text(
-                  '${_tabs.length}',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
+                IconButton(
+                  tooltip: 'Back',
+                  icon: const Icon(Icons.arrow_back_ios_new, size: 18),
+                  onPressed: () => tab.controller?.goBack(),
+                ),
+                IconButton(
+                  tooltip: 'Downloads',
+                  onPressed: widget.onOpenDownloadsTab,
+                  icon: Badge(
+                    isLabelVisible: activeDl > 0,
+                    label: Text('$activeDl', style: const TextStyle(fontSize: 9)),
+                    child: const Icon(Icons.download_rounded, size: 23),
                   ),
                 ),
-              ),
-            ),
-            IconButton(
-              tooltip: 'Menu',
-              icon: const Icon(Icons.more_vert, size: 22),
-              onPressed: _showBrowserMenu,
-            ),
-          ],
+                IconButton(
+                  tooltip: 'Tabs (${_tabs.length})',
+                  onPressed: _showTabsSheet,
+                  icon: Container(
+                    width: 22,
+                    height: 22,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        width: 1.7,
+                        color: Theme.of(context).iconTheme.color ?? Colors.grey,
+                      ),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '${_tabs.length}',
+                      style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Menu',
+                  icon: const Icon(Icons.more_vert, size: 22),
+                  onPressed: _showBrowserMenu,
+                ),
+              ],
+            );
+          },
         ),
       ),
     );

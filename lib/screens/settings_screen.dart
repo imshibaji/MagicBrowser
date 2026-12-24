@@ -87,7 +87,7 @@ class SettingsScreen extends StatelessWidget {
                 onChanged: settings.setNightModeWebDefault,
               ),
               const Divider(),
-              const _SectionHeader('Background Play & PiP'),
+              const _SectionHeader('Background Play'),
               SwitchListTile(
                 secondary: const Icon(
                   Icons.play_circle_outline,
@@ -99,15 +99,6 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 value: settings.backgroundPlayEnabled,
                 onChanged: settings.setBackgroundPlayEnabled,
-              ),
-              SwitchListTile(
-                secondary: const Icon(Icons.picture_in_picture_alt),
-                title: const Text('Auto Picture-in-Picture (PiP)'),
-                subtitle: const Text(
-                  'Minimizes active video window when leaving the app (Android)',
-                ),
-                value: settings.autoPipOnMinimize,
-                onChanged: settings.setAutoPipOnMinimize,
               ),
               const Divider(),
               const _SectionHeader('Magic VPN (Browser-Only / Full System)'),

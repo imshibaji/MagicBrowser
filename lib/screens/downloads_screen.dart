@@ -36,6 +36,69 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     super.dispose();
   }
 
+  void _showPasteLinkDialog(BuildContext context) {
+    final urlCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Download from Link'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: urlCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Direct Video / Audio / HLS URL', hintText: 'https://example.com/video.mp4', border: OutlineInputBorder(), isDense: true),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'File name (optional)', border: OutlineInputBorder(), isDense: true),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogCtx), child: const Text('Cancel')),
+          FilledButton.icon(
+            onPressed: () {
+              final raw = urlCtrl.text.trim();
+              if (!raw.startsWith('http://') && !raw.startsWith('https://')) {
+                return;
+              }
+              final lower = raw.toLowerCase();
+              if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
+                Navigator.pop(dialogCtx);
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('YouTube & DRM downloads are not supported.')));
+                return;
+              }
+              final st = lower.contains('.m3u8')
+                  ? StreamType.hls
+                  : (lower.contains('.mpd') ? StreamType.dash : StreamType.direct);
+              final isAud = RegExp(r'\.(mp3|m4a|aac|ogg|wav|flac)(\?|$)').hasMatch(lower);
+              final name = nameCtrl.text.trim().isNotEmpty
+                  ? nameCtrl.text.trim()
+                  : 'Downloaded_Media';
+              downloadManager.enqueueDownload(
+                DetectedVideo(
+                  url: raw,
+                  title: name,
+                  pageUrl: raw,
+                  streamType: st,
+                  mimeType: isAud ? 'audio/mpeg' : 'video/mp4',
+                ),
+                customName: name,
+              );
+              Navigator.pop(dialogCtx);
+            },
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: const Text('Download'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showUpdateUrlDialog(BuildContext context, DownloadTaskItem task) {
     final controller = TextEditingController(text: task.video.url);
     showDialog<void>(
@@ -62,10 +125,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           ],
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogCtx),
-            child: const Text('Cancel'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(dialogCtx), child: const Text('Cancel')),
           FilledButton(
             onPressed: () {
               final url = controller.text.trim();
@@ -85,6 +145,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       appBar: AppBar(
         title: const Text('Downloads'),
         actions: [
+          IconButton(
+            tooltip: 'Paste direct link',
+            icon: const Icon(Icons.add_link_rounded),
+            onPressed: () => _showPasteLinkDialog(context),
+          ),
           PopupMenuButton<String>(
             tooltip: 'Queue Options',
             onSelected: (value) {

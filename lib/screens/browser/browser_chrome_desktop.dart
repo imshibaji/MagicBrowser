@@ -268,11 +268,6 @@ extension _BrowserDesktopChromeExt on _BrowserScreenState {
                 onPressed: _showLibrarySheet,
               ),
               IconButton(
-                tooltip: 'Picture-in-Picture',
-                icon: const Icon(Icons.picture_in_picture_alt, size: 18),
-                onPressed: _triggerPipMode,
-              ),
-              IconButton(
                 tooltip: 'Menu',
                 icon: const Icon(Icons.menu, size: 20),
                 onPressed: _showBrowserMenu,

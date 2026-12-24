@@ -47,13 +47,10 @@ class AdBlockerService {
 
   static const List<String> blockedUrlKeywords = [
     '/pagead/',
-    '/ads/',
     '/adserver/',
     '/popunder',
     '/banner_ad',
-    'advertisement',
-    'ad_unit',
-    'adsystem',
+    '/ad_unit/',
   ];
 
   /// Critical streaming/player endpoints that must NEVER be blocked
@@ -72,6 +69,9 @@ class AdBlockerService {
     final lower = url.toLowerCase();
     for (final safe in safeMediaWhitelist) {
       if (lower.contains(safe)) return false;
+    }
+    if (RegExp(r'\.(mp4|webm|mkv|mov|m4v|m3u8|mpd|mp3|m4a|aac|ogg|wav|flac)(\?.*|#.*)?$').hasMatch(lower)) {
+      return false;
     }
     for (final domain in blockedDomains) {
       if (lower.contains(domain)) return true;
@@ -220,6 +220,69 @@ class AdBlockerService {
 
     setInterval(skipAdTick, 400);
     document.addEventListener('DOMContentLoaded', ensureStyle);
+  })();
+  ''';
+
+  /// Blocks intrusive window.open popups, pop-unders, and transparent
+  /// full-screen click-hijack overlays on video pages without touching
+  /// legitimate HTML5 <video>/<audio> players or normal links.
+  static const String popupAndRedirectShieldJs = r'''
+  (function() {
+    if (window.__vbPopupShieldInstalled) return;
+    window.__vbPopupShieldInstalled = true;
+
+    const adHostRe = /(doubleclick|googlesyndication|adservice|adsterra|propellerads|popads|popcash|exoclick|juicyads|trafficjunky|clickadu|hilltopads|highperformanceformat|mgid|taboola|outbrain)/i;
+
+    // 1. Intercept window.open popups
+    const origOpen = window.open;
+    window.open = function(url, target, features) {
+      try {
+        const s = (url || '').toString();
+        if (!s || s === 'about:blank' || adHostRe.test(s)) {
+          return null;
+        }
+        // Block cross-origin auto-popups (allow same-origin tabs)
+        const resolved = new URL(s, window.location.href);
+        if (resolved.origin !== window.location.origin) {
+          return null;
+        }
+      } catch (e) {
+        return null;
+      }
+      return origOpen ? origOpen.apply(this, arguments) : null;
+    };
+
+    // 2. Neutralize transparent full-screen click-hijack overlays over videos
+    function removeHijackOverlays() {
+      try {
+        const vw = window.innerWidth || 0;
+        const vh = window.innerHeight || 0;
+        if (vw < 200 || vh < 200) return;
+        const candidates = document.querySelectorAll('div, a, span');
+        const maxCheck = Math.min(candidates.length, 300);
+        for (let i = 0; i < maxCheck; i++) {
+          const el = candidates[i];
+          if (el.querySelector && el.querySelector('video, audio, input, textarea')) continue;
+          const st = window.getComputedStyle(el);
+          if (st.position !== 'fixed' && st.position !== 'absolute') continue;
+          const z = parseInt(st.zIndex || '0', 10);
+          if (z < 9999) continue;
+          const rect = el.getBoundingClientRect();
+          const coversScreen = rect.width >= vw * 0.65 && rect.height >= vh * 0.55;
+          if (!coversScreen) continue;
+          const op = parseFloat(st.opacity || '1');
+          const bg = (st.backgroundColor || '').toLowerCase();
+          const transparent = op <= 0.1 || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)';
+          if (transparent) {
+            el.remove();
+          }
+        }
+      } catch (e) {}
+    }
+
+    setTimeout(removeHijackOverlays, 600);
+    setTimeout(removeHijackOverlays, 2000);
+    document.addEventListener('click', () => setTimeout(removeHijackOverlays, 150), true);
   })();
   ''';
 }

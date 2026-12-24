@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:magic_browser/services/background_media_service.dart';
-import 'package:magic_browser/services/pip_service.dart';
 
 void main() {
   group('BackgroundMediaService', () {
@@ -21,14 +20,4 @@ void main() {
     });
   });
 
-  group('PipService', () {
-    test('returns false cleanly on non-Android test runners', () async {
-      TestWidgetsFlutterBinding.ensureInitialized();
-      final entered = await PipService.enterNativePip(
-        videoWidth: 1920,
-        videoHeight: 1080,
-      );
-      expect(entered, isFalse);
-    });
-  });
 }

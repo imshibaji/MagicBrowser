@@ -1,6 +1,5 @@
 /// JavaScript injected into InAppWebView to detect playable non-DRM videos
-/// across Android, iOS, Windows, macOS, and Linux, AND to isolate the active
-/// video player during Android Picture-in-Picture (PiP).
+/// across Android, iOS, Windows, macOS, and Linux.
 ///
 /// Observes:
 ///  1. HTML5 `<video>`, `<source>`, lazy `data-src`/`data-video` attributes
@@ -347,64 +346,7 @@ const String kVideoSnifferUserScript = r'''
     };
   };
 
-  window.__vidBrowserEnterVideoPip = function() {
-    const v = findActiveVideo();
-    if (!v) return null;
-    if (window.__vbPipSavedStyle) {
-      window.__vidBrowserExitVideoPip();
-    }
-    window.__vbPipVideoEl = v;
-    window.__vbPipSavedStyle = v.getAttribute('style') || '';
-    window.__vbPipSavedOverflow = document.documentElement.style.overflow || '';
-    window.__vbPipSavedBodyOverflow = document.body ? (document.body.style.overflow || '') : '';
-    document.documentElement.style.overflow = 'hidden';
-    if (document.body) document.body.style.overflow = 'hidden';
-    let backdrop = document.getElementById('__vb_pip_backdrop');
-    if (!backdrop) {
-      backdrop = document.createElement('div');
-      backdrop.id = '__vb_pip_backdrop';
-      backdrop.setAttribute(
-        'style',
-        'position:fixed !important; inset:0 !important; width:100vw !important; height:100vh !important; background:#000 !important; z-index:2147483646 !important;'
-      );
-      document.documentElement.appendChild(backdrop);
-    }
-    v.setAttribute(
-      'style',
-      'position:fixed !important; top:0 !important; left:0 !important; ' +
-      'width:100vw !important; height:100vh !important; ' +
-      'max-width:none !important; max-height:none !important; ' +
-      'margin:0 !important; padding:0 !important; ' +
-      'object-fit:contain !important; background:#000 !important; ' +
-      'z-index:2147483647 !important;'
-    );
-    const rect = v.getBoundingClientRect();
-    return {
-      width: v.videoWidth || Math.round(rect.width) || 16,
-      height: v.videoHeight || Math.round(rect.height) || 9,
-    };
-  };
 
-  window.__vidBrowserExitVideoPip = function() {
-    try {
-      const v = window.__vbPipVideoEl;
-      if (v) {
-        if (window.__vbPipSavedStyle) {
-          v.setAttribute('style', window.__vbPipSavedStyle);
-        } else {
-          v.removeAttribute('style');
-        }
-      }
-      document.documentElement.style.overflow = window.__vbPipSavedOverflow || '';
-      const backdrop = document.getElementById('__vb_pip_backdrop');
-      if (backdrop) backdrop.remove();
-      if (document.body) {
-        document.body.style.overflow = window.__vbPipSavedBodyOverflow || '';
-      }
-    } catch (e) {}
-    window.__vbPipVideoEl = null;
-    window.__vbPipSavedStyle = null;
-  };
 
   ['loadedmetadata', 'loadeddata', 'canplay', 'play', 'playing', 'pause', 'ended', 'emptied', 'resize'].forEach((evt) => {
     document.addEventListener(evt, (e) => {

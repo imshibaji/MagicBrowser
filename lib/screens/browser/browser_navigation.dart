@@ -27,7 +27,6 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       javaScriptEnabled: settings.javascriptEnabled,
       mediaPlaybackRequiresUserGesture: false,
       allowsInlineMediaPlayback: true,
-      allowsPictureInPictureMediaPlayback: true,
       useHybridComposition: false,
       incognito: isIncognito,
       cacheEnabled: !isIncognito,
@@ -249,33 +248,6 @@ extension _BrowserNavigationExt on _BrowserScreenState {
     FocusScope.of(context).unfocus();
   }
 
-  Future<void> _triggerPipMode() async {
-    if (!_activeTab.isVideoPlaying) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Play a video first to enable Picture-in-Picture'),
-          duration: Duration(seconds: 2),
-        ),
-      );
-      return;
-    }
-    final nativeEntered = await _enterVideoPipForActiveTab();
-    if (nativeEntered) return;
-
-    final res = await _activeTab.controller?.evaluateJavascript(
-      source: BackgroundMediaJs.triggerVideoPipScript,
-    );
-    if (!mounted) return;
-    final msg = res?.toString() == 'ENTERED_PIP'
-        ? 'Picture-in-Picture enabled'
-        : res?.toString() == 'EXITED_PIP'
-            ? 'Exited Picture-in-Picture'
-            : 'Play a video first to use Picture-in-Picture';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
-    );
-  }
 
   Future<void> _toggleReaderMode() async {
     final res = await _activeTab.controller?.evaluateJavascript(

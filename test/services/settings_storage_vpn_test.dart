@@ -21,7 +21,6 @@ void main() {
       expect(settings.blockPopups, isTrue);
       expect(settings.httpsOnly, isTrue);
       expect(settings.backgroundPlayEnabled, isTrue);
-      expect(settings.autoPipOnMinimize, isTrue);
       expect(settings.defaultDownloadResolution, 'original');
       expect(settings.vpnScope, 'browserOnly');
       expect(settings.vpnProtocol, 'socks5');

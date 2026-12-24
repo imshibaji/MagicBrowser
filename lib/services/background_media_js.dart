@@ -1,7 +1,6 @@
 /// JavaScript helpers for mobile & desktop browser media and reading enhancements:
 ///  - YouTube / HTML5 Background playback (injected at AT_DOCUMENT_START so
 ///    sites never receive hidden/paused visibility transitions)
-///  - HTML5 Picture-in-Picture (PiP) trigger
 ///  - Night / Dark web mode toggle
 ///  - Reader mode extraction
 class BackgroundMediaJs {
@@ -111,31 +110,6 @@ class BackgroundMediaJs {
   })();
   ''';
 
-  /// Requests HTML5 Picture-in-Picture on the primary playing video element.
-  static const String triggerVideoPipScript = r'''
-  (async function() {
-    const videos = Array.from(document.querySelectorAll('video'));
-    const target = videos.find((v) => !v.paused && v.readyState >= 2) || videos[0];
-    if (!target) return 'NO_VIDEO';
-    try {
-      if (document.pictureInPictureElement) {
-        await document.exitPictureInPicture();
-        return 'EXITED_PIP';
-      }
-      if (target.requestPictureInPicture) {
-        await target.requestPictureInPicture();
-        return 'ENTERED_PIP';
-      }
-      if (target.webkitSetPresentationMode) {
-        target.webkitSetPresentationMode('picture-in-picture');
-        return 'ENTERED_PIP';
-      }
-      return 'NOT_SUPPORTED';
-    } catch (e) {
-      return 'ERROR:' + (e.message || e);
-    }
-  })();
-  ''';
 
   /// Lightweight Reader Mode: keeps only article / main content with clean typography.
   static const String toggleReaderModeScript = r'''
