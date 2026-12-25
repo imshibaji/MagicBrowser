@@ -236,9 +236,11 @@ extension _BrowserWebViewExt on _BrowserScreenState {
           await controller.evaluateJavascript(source: kVideoSnifferUserScript);
         }
         if (widget.settings.backgroundPlayEnabled) {
-          await controller.evaluateJavascript(
-            source: BackgroundMediaJs.keepPlayingInBackgroundScript,
-          );
+          try {
+            await controller.evaluateJavascript(
+              source: 'window.__vbAllowBackgroundPlay = true;',
+            );
+          } catch (_) {}
         }
         if (t.nightMode) {
           await controller.evaluateJavascript(
@@ -341,40 +343,6 @@ extension _BrowserWebViewExt on _BrowserScreenState {
             await controller.reload();
           }
         } catch (_) {}
-      },
-      shouldInterceptRequest: (controller, request) async {
-        final reqUrl = request.url.toString();
-        if (widget.settings.adBlockEnabled &&
-            AdBlockerService.shouldBlockUrl(reqUrl)) {
-          if (mounted) {
-            _rebuild(() => t.blockedAds++);
-          }
-          return WebResourceResponse(
-            contentType: 'text/plain',
-            data: null,
-          );
-        }
-
-        final lower = reqUrl.toLowerCase();
-        if (lower.contains('.mp4') ||
-            lower.contains('.webm') ||
-            lower.contains('.m3u8') ||
-            lower.contains('.mpd')) {
-          _registerDetectedVideo(t, {
-            'url': reqUrl,
-            'title': t.title,
-            'pageUrl': t.url,
-            'streamType': lower.contains('.m3u8')
-                ? 'hls'
-                : (lower.contains('.mpd') ? 'dash' : 'direct'),
-            'mimeType': lower.contains('.webm')
-                ? 'video/webm'
-                : (lower.contains('.m3u8')
-                    ? 'application/x-mpegURL'
-                    : 'video/mp4'),
-          });
-        }
-        return null;
       },
     );
 

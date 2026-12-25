@@ -114,22 +114,7 @@ const String kVideoSnifferUserScript = r'''
         const img = video.parentElement.querySelector('img[src]');
         if (img && img.src && img.src.startsWith('http')) return resolveUrl(img.src);
       }
-      if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-        const canvas = document.createElement('canvas');
-        const tw = Math.min(240, video.videoWidth);
-        const th = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * tw));
-        canvas.width = tw;
-        canvas.height = th;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(video, 0, 0, tw, th);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.55);
-          if (dataUrl && dataUrl.length < 60000) return dataUrl;
-        }
-      }
-    } catch (e) {
-      // Cross-origin tainted canvas — fall back safely to page metadata.
-    }
+    } catch (e) {}
     return getFallbackPoster();
   }
 
@@ -221,7 +206,7 @@ const String kVideoSnifferUserScript = r'''
     } catch (e) {}
   }
 
-  function scanDocument(doc) {
+  function scanDocument(doc, skipLinks) {
     try {
       if (!doc || !doc.querySelectorAll) return;
       doc.querySelectorAll('video').forEach(scanVideoElement);
@@ -258,10 +243,12 @@ const String kVideoSnifferUserScript = r'''
           });
         } catch (e) {}
       });
-      scanMetaAndLinks(doc);
+      if (!skipLinks) {
+        scanMetaAndLinks(doc);
+      }
       doc.querySelectorAll('iframe').forEach((frame) => {
         try {
-          if (frame.contentDocument) scanDocument(frame.contentDocument);
+          if (frame.contentDocument) scanDocument(frame.contentDocument, skipLinks);
         } catch (e) {}
       });
     } catch (e) {}
@@ -358,12 +345,30 @@ const String kVideoSnifferUserScript = r'''
   });
 
   let __vbScanTimer = null;
-  const observer = new MutationObserver(() => {
+  const observer = new MutationObserver((mutations) => {
     if (__vbScanTimer) return;
+    let relevant = false;
+    for (let i = 0; i < mutations.length; i++) {
+      const added = mutations[i].addedNodes;
+      if (!added || !added.length) continue;
+      for (let j = 0; j < added.length; j++) {
+        const node = added[j];
+        if (node && node.nodeType === 1) {
+          const tag = node.tagName;
+          if (tag === 'VIDEO' || tag === 'AUDIO' || tag === 'SOURCE' || tag === 'IFRAME' ||
+              (node.querySelector && node.querySelector('video, audio, source, iframe'))) {
+            relevant = true;
+            break;
+          }
+        }
+      }
+      if (relevant) break;
+    }
+    if (!relevant) return;
     __vbScanTimer = setTimeout(() => {
       __vbScanTimer = null;
-      scanDocument(document);
-    }, 850);
+      scanDocument(document, true);
+    }, 1500);
   });
   if (document.documentElement) {
     observer.observe(document.documentElement, { childList: true, subtree: true });
