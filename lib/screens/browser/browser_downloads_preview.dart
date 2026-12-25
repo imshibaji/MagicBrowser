@@ -111,16 +111,18 @@ extension _BrowserDownloadsPreviewExt on _BrowserScreenState {
                                       setModalState(() => selectedPreset = null),
                                 ),
                                 ...ResolutionPreset.all.map(
-                                  (preset) => ChoiceChip(
+                                  (preset) {
+                                    final est = preset.estimateSizeLabel(video.durationSeconds);
+                                    return ChoiceChip(
                                     label: Text(
-                                      '${preset.id} (${preset.estimateSizeLabel(video.durationSeconds)})',
+                                      est.isNotEmpty ? '${preset.id} ($est)' : preset.id,
                                     ),
                                     selected: selectedPreset?.id == preset.id,
                                     onSelected: (_) => setModalState(
                                       () => selectedPreset = preset,
                                     ),
-                                  ),
-                                ),
+                                  );
+                                }),
                               ],
                             ),
                             const SizedBox(height: 12),
@@ -146,27 +148,14 @@ extension _BrowserDownloadsPreviewExt on _BrowserScreenState {
                           );
                           if (!ctx.mounted) return;
                           Navigator.pop(ctx);
-                          if (!mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              behavior: SnackBarBehavior.floating,
-                              margin: const EdgeInsets.fromLTRB(12, 0, 12, 60),
-                              content: const Text(
-                                'Download started in background',
-                              ),
-                              duration: const Duration(seconds: 2),
-                              action: SnackBarAction(
-                                label: 'View',
-                                onPressed: widget.onOpenDownloadsTab,
-                              ),
-                            ),
-                          );
                         },
                         icon: const Icon(Icons.download),
                         label: Text(
                           selectedPreset == null
                               ? 'Download Original ($estSelected)'
-                              : 'Download as ${selectedPreset!.id} MP4 ($estSelected)',
+                              : (estSelected.isNotEmpty
+                                  ? 'Download as ${selectedPreset!.id} MP4 ($estSelected)'
+                                  : 'Download as ${selectedPreset!.id} MP4'),
                         ),
                       ),
                     ),

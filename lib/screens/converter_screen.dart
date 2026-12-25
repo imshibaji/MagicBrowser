@@ -337,7 +337,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
                     final chipEst =
                         preset.estimateSizeLabel(_details?.durationSeconds);
                     return ChoiceChip(
-                      label: Text('${preset.id} ($chipEst)'),
+                      label: Text(chipEst.isNotEmpty ? '${preset.id} ($chipEst)' : preset.id),
                       selected: selected,
                       onSelected: _isConverting
                           ? null
@@ -377,7 +377,9 @@ class _ConverterScreenState extends State<ConverterScreen> {
                             : _startConversion,
                         icon: const Icon(Icons.transform),
                         label: Text(
-                          'Convert to ${_selectedPreset.id} ($estLabel)',
+                          estLabel.isNotEmpty
+                              ? 'Convert to ${_selectedPreset.id} ($estLabel)'
+                              : 'Convert to ${_selectedPreset.id}',
                         ),
                       ),
                     ),

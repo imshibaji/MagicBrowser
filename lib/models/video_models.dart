@@ -260,8 +260,7 @@ class ResolutionPreset {
   String estimateSizeLabel(double? durationSeconds) {
     final est = estimateFileSizeBytes(durationSeconds);
     if (est != null && est > 0) return '~${formatBytesCompact(est)}';
-    final perMinMb = (totalBitrateKbps * 125.0 * 60.0) / (1024 * 1024);
-    return '~${perMinMb.toStringAsFixed(1)} MB/min';
+    return '';
   }
 
   static const List<ResolutionPreset> all = [
