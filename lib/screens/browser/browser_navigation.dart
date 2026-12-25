@@ -108,6 +108,7 @@ extension _BrowserNavigationExt on _BrowserScreenState {
   void _createNewTab({
     required bool isIncognito,
     String initialUrl = kNewTabUrl,
+    bool switchToTab = true,
   }) {
     final isWeb = initialUrl != kNewTabUrl;
     final tab = BrowserTabModel(
@@ -121,8 +122,10 @@ extension _BrowserNavigationExt on _BrowserScreenState {
     );
     _rebuild(() {
       _tabs.add(tab);
-      _activeTabIndex = _tabs.length - 1;
-      _syncUrlController(tab);
+      if (switchToTab) {
+        _activeTabIndex = _tabs.length - 1;
+        _syncUrlController(tab);
+      }
     });
     if (!isIncognito) {
       _persistNormalTabs();

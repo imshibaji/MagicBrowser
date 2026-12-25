@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/video_models.dart';
 import '../services/download_manager.dart';
+import 'video_clip_editor_screen.dart';
 
 /// Cross-platform built-in video player for downloaded files.
 /// Serves the local file over a temporary loopback HTTP server with full
@@ -261,6 +262,20 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
                 ],
               ),
               actions: [
+                IconButton(
+                  tooltip: 'Trim & cut video',
+                  icon: const Icon(Icons.content_cut_rounded),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => VideoClipEditorScreen(
+                          task: task,
+                          downloadManager: widget.downloadManager,
+                        ),
+                      ),
+                    );
+                  },
+                ),
                 PopupMenuButton<double>(
                   tooltip: 'Playback speed',
                   initialValue: _playbackRate,

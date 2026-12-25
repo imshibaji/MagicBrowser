@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../models/video_models.dart';
 import '../services/download_manager.dart';
 import 'local_video_player_screen.dart';
+import 'video_clip_editor_screen.dart';
 
 class DownloadsScreen extends StatefulWidget {
   final DownloadManager downloadManager;
@@ -523,13 +524,18 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                   task.savedToGallery ? 'Saved' : 'Gallery',
                                 ),
                               ),
-                            if (!task.isAudio)
+                            if (!task.isAudio) ...[
                               OutlinedButton.icon(
-                                onPressed: () =>
-                                    onConvertRequested(task.outputPath),
+                                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => VideoClipEditorScreen(task: task, downloadManager: downloadManager, onConvertRequested: onConvertRequested))),
+                                icon: const Icon(Icons.content_cut_rounded, size: 17),
+                                label: const Text('Edit'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () => onConvertRequested(task.outputPath),
                                 icon: const Icon(Icons.tune, size: 17),
                                 label: const Text('Convert'),
                               ),
+                            ],
                             IconButton(
                               tooltip: 'Copy path',
                               icon: const Icon(Icons.copy_rounded, size: 18),

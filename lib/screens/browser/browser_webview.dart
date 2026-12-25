@@ -195,13 +195,59 @@ extension _BrowserWebViewExt on _BrowserScreenState {
           _findActiveMatch = numberOfMatches > 0 ? activeMatchOrdinal + 1 : 0;
         });
       },
+      shouldOverrideUrlLoading: (controller, navigationAction) async {
+        final reqUrl = navigationAction.request.url?.toString() ?? '';
+        if (!reqUrl.startsWith('http://') && !reqUrl.startsWith('https://')) {
+          return NavigationActionPolicy.ALLOW;
+        }
+        if (widget.settings.adBlockEnabled &&
+            AdBlockerService.shouldBlockUrl(reqUrl)) {
+          _rebuild(() => t.blockedAds++);
+          return NavigationActionPolicy.CANCEL;
+        }
+        if (widget.settings.blockPopups &&
+            navigationAction.isForMainFrame &&
+            navigationAction.hasGesture == false &&
+            t.url.startsWith('http')) {
+          try {
+            final curHost = Uri.parse(t.url).host.toLowerCase();
+            final nextHost = Uri.parse(reqUrl).host.toLowerCase();
+            if (curHost.isNotEmpty &&
+                nextHost.isNotEmpty &&
+                curHost != nextHost &&
+                !nextHost.endsWith('.$curHost') &&
+                !curHost.endsWith('.$nextHost')) {
+              _rebuild(() => t.blockedAds++);
+              _createNewTab(
+                isIncognito: t.isIncognito,
+                initialUrl: reqUrl,
+                switchToTab: false,
+              );
+              return NavigationActionPolicy.CANCEL;
+            }
+          } catch (_) {}
+        }
+        return NavigationActionPolicy.ALLOW;
+      },
       onCreateWindow: (controller, createWindowAction) async {
-        if (widget.settings.blockPopups) {
+        final targetUrl = createWindowAction.request.url?.toString() ?? '';
+        if (widget.settings.adBlockEnabled &&
+            AdBlockerService.shouldBlockUrl(targetUrl)) {
           _rebuild(() => t.blockedAds++);
           return false;
         }
-        final targetUrl = createWindowAction.request.url?.toString();
-        if (targetUrl != null) {
+        if (widget.settings.blockPopups) {
+          _rebuild(() => t.blockedAds++);
+          if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
+            _createNewTab(
+              isIncognito: t.isIncognito,
+              initialUrl: targetUrl,
+              switchToTab: false,
+            );
+          }
+          return false;
+        }
+        if (targetUrl.isNotEmpty) {
           _createNewTab(
             isIncognito: t.isIncognito,
             initialUrl: targetUrl,
