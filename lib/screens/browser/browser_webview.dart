@@ -313,6 +313,7 @@ extension _BrowserWebViewExt on _BrowserScreenState {
         final rUrl = resource.url?.toString() ?? '';
         final lower = rUrl.toLowerCase();
         if (lower.startsWith('http') &&
+            !RegExp(r'(thumb|thumbnail|thumbs|preview|previews|sprite|hover|teaser)').hasMatch(lower) &&
             (lower.contains('.mp4') ||
                 lower.contains('.webm') ||
                 lower.contains('.mkv') ||

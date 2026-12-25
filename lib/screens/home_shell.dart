@@ -9,6 +9,7 @@ import 'browser_screen.dart';
 import 'converter_screen.dart';
 import 'downloads_screen.dart';
 import 'settings_screen.dart';
+import 'video_clip_editor_screen.dart';
 import 'vpn_screen.dart';
 
 /// Real full-screen browser shell without any NavigationRail or Bottom NavigationBar.
@@ -270,6 +271,19 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  void _openVideoEditorPage() {
+    final videos = _downloadManager.completedTasks.where((t) => !t.isAudio).toList();
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => VideoClipEditorScreen(
+          task: videos.isNotEmpty ? videos.first : null,
+          downloadManager: _downloadManager,
+          onConvertRequested: _openConverterPage,
+        ),
+      ),
+    );
+  }
+
   void _openSettingsPage() {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -278,6 +292,7 @@ class _HomeShellState extends State<HomeShell> {
           vpnService: widget.vpnService,
           updater: _updater,
           onUpdateFound: _showUpdateDialog,
+          onOpenVideoEditor: _openVideoEditorPage,
         ),
       ),
     );

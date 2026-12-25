@@ -422,6 +422,12 @@ extension _BrowserNavigationExt on _BrowserScreenState {
     final incomingW = (data['width'] as num?)?.toInt();
     final incomingH = (data['height'] as num?)?.toInt();
     final incomingDur = (data['duration'] as num?)?.toDouble();
+    final lowerUrl = url.toLowerCase();
+    final isAudioMime = (data['mimeType']?.toString().toLowerCase() ?? '').startsWith('audio/');
+    if (!isAudioMime) {
+      if (incomingDur != null && incomingDur > 0 && incomingDur < 10) return;
+      if (RegExp(r'(thumb|thumbnail|thumbs|preview|previews|sprite|hover|teaser)').hasMatch(lowerUrl)) return;
+    }
     final incomingPoster = data['poster']?.toString().trim();
     final incomingLen = data['contentLength']?.toString().trim();
     final incomingTitle = data['title']?.toString().trim();

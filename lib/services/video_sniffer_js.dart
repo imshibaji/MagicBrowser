@@ -8,7 +8,7 @@
 const String kVideoSnifferUserScript = r'''
 (function() {
   const videoExtRegex = /\.(mp4|webm|mkv|mov|m4v|m3u8|mpd|mp3|m4a|aac|ogg|wav|flac)(\?.*|#.*)?$/i;
-  const ignoreUrlRegex = /(thumb|thumbnail|preview|sprite|hover|teaser|adserver|doubleclick|googlesyndication|banner_ad|popunder|\.(ts|m4s|vtt|srt|jpg|jpeg|png|webp|gif)(\?.*|#.*)?$)/i;
+  const ignoreUrlRegex = /(thumb|thumbnail|thumbs|preview|previews|sprite|hover|teaser|adserver|doubleclick|googlesyndication|banner_ad|popunder|\.(ts|m4s|vtt|srt|jpg|jpeg|png|webp|gif)(\?.*|#.*)?$)/i;
 
   function resolveUrl(raw) {
     if (!raw || typeof raw !== 'string') return '';
@@ -108,10 +108,13 @@ const String kVideoSnifferUserScript = r'''
     const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
     const playing = !v.paused && !v.ended && v.currentTime >= 0;
 
-    // Ignore tiny hidden/thumbnail video elements unless actively playing long content
-    if ((rw < 180 || rh < 100) && !(playing && dur > 10)) return -1;
-    // Ignore short looping muted hover previews without controls
-    if (v.loop && v.muted && dur > 0 && dur < 12 && !v.controls) return -1;
+    // Hard-reject any video shorter than 10 seconds
+    if (dur > 0 && dur < 10) return -1;
+    // Hard-reject thumbnail/preview card videos without player controls
+    if ((rw < 240 || rh < 135) && !v.controls) return -1;
+    if (!v.controls && v.closest && v.closest('[class*="thumb" i], [class*="preview" i], [class*="poster" i]')) return -1;
+    // Reject short muted/looping background clips
+    if (v.loop && v.muted && !v.controls && dur < 30) return -1;
 
     let score = 0;
     if (playing && !v.muted) score += 1000;

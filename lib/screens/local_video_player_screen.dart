@@ -395,32 +395,12 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
                           icon: const Icon(Icons.replay_10, color: Colors.white, size: 18),
                           onPressed: () => _seekTo(_positionSeconds - 10),
                         ),
-                        if (_durationSeconds > 0) ...[
+                        if (_durationSeconds > 0)
                           Text(
-                            _formatTime(_positionSeconds),
-                            style: const TextStyle(color: Colors.white70, fontSize: 10),
+                            '${_formatTime(_positionSeconds)} / ${_formatTime(_durationSeconds)}',
+                            style: const TextStyle(color: Colors.white70, fontSize: 10.5),
                           ),
-                          Expanded(
-                            child: SliderTheme(
-                              data: SliderTheme.of(context).copyWith(
-                                trackHeight: 2.5,
-                                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                                overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                              ),
-                              child: Slider(
-                                value: _positionSeconds.clamp(0.0, _durationSeconds).toDouble(),
-                                max: _durationSeconds,
-                                onChanged: (v) => setState(() => _positionSeconds = v),
-                                onChangeEnd: _seekTo,
-                              ),
-                            ),
-                          ),
-                          Text(
-                            _formatTime(_durationSeconds),
-                            style: const TextStyle(color: Colors.white70, fontSize: 10),
-                          ),
-                        ] else
-                          const Spacer(),
+                        const Spacer(),
                         IconButton(
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints.tightFor(width: 28, height: 28),

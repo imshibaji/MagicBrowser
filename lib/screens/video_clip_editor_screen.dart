@@ -9,19 +9,20 @@ import '../models/video_models.dart';
 import '../services/download_manager.dart';
 import '../services/video_clip_render_service.dart';
 import 'local_video_player_screen.dart';
+import 'video_clip_editor_sheets.dart';
 import 'video_clip_editor_widgets.dart';
 
 /// Compact video editor with reliable JS playback controls (window.__ed*),
 /// frame-by-frame stepping, real starting-frame thumbnails on every clip card,
 /// Cut/Delete/Restore, and 120p–4K render export.
 class VideoClipEditorScreen extends StatefulWidget {
-  final DownloadTaskItem task;
+  final DownloadTaskItem? task;
   final DownloadManager downloadManager;
   final void Function(String path)? onConvertRequested;
 
   const VideoClipEditorScreen({
     super.key,
-    required this.task,
+    this.task,
     required this.downloadManager,
     this.onConvertRequested,
   });
@@ -31,6 +32,7 @@ class VideoClipEditorScreen extends StatefulWidget {
 }
 
 class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
+  DownloadTaskItem? _activeTask;
   HttpServer? _server;
   String? _playerUrl;
   InAppWebViewController? _playerController;
@@ -54,6 +56,7 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
   @override
   void initState() {
     super.initState();
+    _activeTask = widget.task;
     _initEditor();
   }
 
@@ -89,7 +92,12 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
   }
 
   Future<void> _initEditor() async {
-    final file = File(widget.task.outputPath);
+    final task = _activeTask;
+    if (task == null) {
+      if (mounted) setState(() { _loading = false; _error = null; });
+      return;
+    }
+    final file = File(task.outputPath);
     if (!await file.exists()) {
       if (!mounted) return;
       setState(() {
@@ -115,7 +123,7 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
           }
         }
       }
-      if (dur <= 0) dur = widget.task.video.durationSeconds ?? 0;
+      if (dur <= 0) dur = task.video.durationSeconds ?? 0;
       await _startLocalServer(file);
       final firstThumb = await VideoClipRenderService.extractFrameThumbnail(file.path, 0.0);
       if (!mounted) return;
@@ -314,9 +322,44 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
       ]);
       _renderedPath = null;
     });
-    final thumb = await VideoClipRenderService.extractFrameThumbnail(widget.task.outputPath, t);
+    final thumb = await VideoClipRenderService.extractFrameThumbnail((_activeTask?.outputPath ?? ''), t);
     if (!mounted || thumb == null) return;
     setState(() => secondClip.thumbnailPath = thumb);
+  }
+
+  Future<void> _switchToTask(DownloadTaskItem next) async {
+    _pollTimer?.cancel();
+    _playerController = null;
+    await _server?.close(force: true);
+    _server = null;
+    if (!mounted) return;
+    setState(() {
+      _activeTask = next;
+      _playerUrl = null;
+      _loading = true;
+      _isPlaying = false;
+      _error = null;
+      _statusText = '';
+      _totalDuration = 0;
+      _position = 0;
+      _width = 0;
+      _height = 0;
+      _clips.clear();
+      _renderedPath = null;
+      _savedToGallery = false;
+    });
+    await _initEditor();
+  }
+
+  Future<void> _showOpenVideoSheet() async {
+    final chosen = await showOpenVideoSheet(
+      context: context,
+      downloadManager: widget.downloadManager,
+      currentPath: _activeTask?.outputPath,
+    );
+    if (chosen != null) {
+      await _switchToTask(chosen);
+    }
   }
 
   Future<void> _showRenderSheet() async {
@@ -328,51 +371,10 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
       return;
     }
 
-    final chosen = await showModalBottomSheet<EditorRenderPreset>(
+    final chosen = await showRenderPresetSheet(
       context: context,
-      showDragHandle: true,
-      builder: (ctx) {
-        EditorRenderPreset temp = _renderPreset;
-        return StatefulBuilder(
-          builder: (ctx, setModal) => SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Render Resolution (120p – 4K)',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: EditorRenderPreset.all.map((p) {
-                      return ChoiceChip(
-                        label: Text(p.label),
-                        selected: temp.id == p.id,
-                        onSelected: (_) => setModal(() => temp = p),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: () => Navigator.pop(ctx, temp),
-                      icon: const Icon(Icons.movie_creation_outlined),
-                      label: Text('Render ${kept.length} Clip(s) as ${temp.label}'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+      initialPreset: _renderPreset,
+      clipCount: kept.length,
     );
 
     if (chosen == null) return;
@@ -386,7 +388,7 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
     });
 
     final result = await VideoClipRenderService.renderClips(
-      sourcePath: widget.task.outputPath,
+      sourcePath: (_activeTask?.outputPath ?? ''),
       keptClips: kept,
       preset: chosen,
       onStatus: (msg) {
@@ -424,12 +426,12 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
       video: DetectedVideo(
         url: 'file://$path',
         title: fileName,
-        pageUrl: widget.task.video.pageUrl,
+        pageUrl: (_activeTask?.video.pageUrl ?? ''),
         streamType: StreamType.direct,
         mimeType: 'video/mp4',
         durationSeconds: _clips.where((c) => !c.deleted).fold<double>(0, (s, c) => s + c.duration),
-        width: _width > 0 ? _width : widget.task.video.width,
-        height: _height > 0 ? _height : widget.task.video.height,
+        width: _width > 0 ? _width : _activeTask?.video.width,
+        height: _height > 0 ? _height : _activeTask?.video.height,
       ),
       outputPath: path,
       status: TaskStatus.completed,
@@ -462,10 +464,15 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.task.displayLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text((_activeTask?.displayLabel ?? 'Video Editor'), maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          IconButton(
+            tooltip: 'Open another video',
+            icon: const Icon(Icons.folder_open_rounded),
+            onPressed: _rendering ? null : _showOpenVideoSheet,
+          ),
           FilledButton.tonalIcon(
-            onPressed: _rendering || _loading ? null : _showRenderSheet,
+            onPressed: _rendering || _loading || _activeTask == null ? null : _showRenderSheet,
             icon: const Icon(Icons.save_alt_rounded, size: 17),
             label: const Text('Render'),
           ),
@@ -476,7 +483,15 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
         top: false,
         child: _loading
             ? const Center(child: CircularProgressIndicator())
-            : Column(
+            : (_activeTask == null
+                ? Center(
+                    child: FilledButton.icon(
+                      onPressed: _showOpenVideoSheet,
+                      icon: const Icon(Icons.folder_open_rounded),
+                      label: const Text('Open Video to Edit'),
+                    ),
+                  )
+                : Column(
                 children: [
                   Expanded(
                     flex: 5,
@@ -552,7 +567,7 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
                       ),
                     ),
                 ],
-              ),
+              )),
       ),
     );
   }
