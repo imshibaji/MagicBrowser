@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import '../models/video_models.dart';
 import '../services/download_manager.dart';
 import 'local_video_player_screen.dart';
-import 'video_clip_editor_screen.dart';
+import 'downloads_task_actions.dart';
 
 class DownloadsScreen extends StatefulWidget {
   final DownloadManager downloadManager;
@@ -407,151 +407,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         style: const TextStyle(fontSize: 12, color: Colors.grey),
                       ),
                       if (isDone) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Local: ${task.outputPath}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: Colors.grey,
-                          ),
-                        ),
-                      ],
-                      if (isRunning || isConverting || isPaused) ...[
-                        const SizedBox(height: 8),
-                        LinearProgressIndicator(
-                          value: task.progress > 0 ? task.progress : null,
-                          color: isConverting
-                              ? Colors.orange
-                              : (isPaused ? Colors.grey : null),
-                        ),
-                      ],
-                      if (isPaused || isFailedOrCancelled) ...[
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            if (isPaused)
-                              FilledButton.tonalIcon(
-                                onPressed: () =>
-                                    downloadManager.resumeTask(task),
-                                icon: const Icon(
-                                  Icons.play_arrow_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('Resume'),
-                              ),
-                            if (isFailedOrCancelled)
-                              FilledButton.tonalIcon(
-                                onPressed: () =>
-                                    downloadManager.retryTask(task),
-                                icon: const Icon(
-                                  Icons.refresh_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('Retry'),
-                              ),
-                            if (!task.video.isDrmProtected)
-                              OutlinedButton.icon(
-                                onPressed: () =>
-                                    _showUpdateUrlDialog(context, task),
-                                icon: const Icon(Icons.link_rounded, size: 18),
-                                label: const Text('Update URL'),
-                              ),
-                          ],
-                        ),
-                      ],
-                      if (isDone) ...[
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            if (!task.isAudio)
-                              FilledButton.icon(
-                                onPressed: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => LocalVideoPlayerScreen(
-                                        task: task,
-                                        downloadManager: downloadManager,
-                                        onConvertRequested: () =>
-                                            onConvertRequested(task.outputPath),
-                                      ),
-                                    ),
-                                  );
-                                },
-                                icon: const Icon(
-                                  Icons.play_arrow_rounded,
-                                  size: 19,
-                                ),
-                                label: const Text('Play'),
-                              ),
-                            FilledButton.tonalIcon(
-                              onPressed: () async {
-                                final msg =
-                                    await downloadManager.shareOrReveal(task);
-                                if (!context.mounted || msg == null) return;
-                                ScaffoldMessenger.of(context)
-                                    .showSnackBar(SnackBar(content: Text(msg)));
-                              },
-                              icon: const Icon(Icons.share, size: 17),
-                              label: const Text('Share / Folder'),
-                            ),
-                            if (!task.isAudio)
-                              OutlinedButton.icon(
-                                onPressed: () async {
-                                  final err =
-                                      await downloadManager.saveToGallery(task);
-                                  if (!context.mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        err ?? 'Saved to Gallery (Magic Browser)',
-                                      ),
-                                    ),
-                                  );
-                                },
-                                icon: Icon(
-                                  task.savedToGallery
-                                      ? Icons.check_circle
-                                      : Icons.photo_library_outlined,
-                                  size: 17,
-                                ),
-                                label: Text(
-                                  task.savedToGallery ? 'Saved' : 'Gallery',
-                                ),
-                              ),
-                            if (!task.isAudio) ...[
-                              OutlinedButton.icon(
-                                onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => VideoClipEditorScreen(task: task, downloadManager: downloadManager, onConvertRequested: onConvertRequested))),
-                                icon: const Icon(Icons.content_cut_rounded, size: 17),
-                                label: const Text('Edit'),
-                              ),
-                              OutlinedButton.icon(
-                                onPressed: () => onConvertRequested(task.outputPath),
-                                icon: const Icon(Icons.tune, size: 17),
-                                label: const Text('Convert'),
-                              ),
-                            ],
-                            IconButton(
-                              tooltip: 'Copy path',
-                              icon: const Icon(Icons.copy_rounded, size: 18),
-                              onPressed: () async {
-                                await Clipboard.setData(
-                                  ClipboardData(text: task.outputPath),
-                                );
-                                if (!context.mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('File path copied'),
-                                  ),
-                                );
-                              },
-                            ),
-                          ],
+                        const SizedBox(height: 6),
+                        DownloadTaskActionsRow(
+                          task: task,
+                          downloadManager: downloadManager,
+                          onConvertRequested: onConvertRequested,
                         ),
                       ],
                     ],

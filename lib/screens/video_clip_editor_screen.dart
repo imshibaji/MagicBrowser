@@ -1,28 +1,19 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
 import 'package:ffmpeg_kit_flutter_new/ffprobe_kit.dart';
-import 'package:ffmpeg_kit_flutter_new/return_code.dart';
 import 'package:flutter/material.dart';
-import 'package:gal/gal.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/video_models.dart';
 import '../services/download_manager.dart';
+import '../services/video_clip_render_service.dart';
 import 'local_video_player_screen.dart';
+import 'video_clip_editor_widgets.dart';
 
-class _VideoClipRange {
-  final double start;
-  final double end;
-
-  const _VideoClipRange(this.start, this.end);
-
-  double get duration => (end - start).clamp(0.0, double.infinity);
-}
-
-/// Lightweight built-in video trim & clip editor.
-/// Users can slice one or more clips to keep, remove unwanted parts,
-/// render the final MP4 via FFmpeg, and auto-save it to the device Gallery.
+/// Compact video editor with live preview player, transport controls
+/// (First, Prev Clip, -5s, -2s, Play/Pause, +2s, +5s, Next Clip, Last),
+/// visual clip cards with Cut & Delete/Restore, and 120p–4K render export.
 class VideoClipEditorScreen extends StatefulWidget {
   final DownloadTaskItem task;
   final DownloadManager downloadManager;
@@ -40,25 +31,48 @@ class VideoClipEditorScreen extends StatefulWidget {
 }
 
 class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
+  HttpServer? _server;
+  String? _playerUrl;
+  InAppWebViewController? _playerController;
+  Timer? _pollTimer;
+
   bool _loading = true;
   bool _rendering = false;
+  bool _isPlaying = false;
   String? _error;
   String _statusText = '';
   double _totalDuration = 0;
+  double _position = 0;
   int _width = 0;
   int _height = 0;
-  RangeValues _range = const RangeValues(0, 1);
-  final List<_VideoClipRange> _keptClips = [];
+  final List<ClipSegment> _clips = [];
+  EditorRenderPreset _renderPreset = EditorRenderPreset.original;
   String? _renderedPath;
   bool _savedToGallery = false;
 
   @override
   void initState() {
     super.initState();
-    _inspectSource();
+    _initEditor();
   }
 
-  Future<void> _inspectSource() async {
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _playerController = null;
+    _server?.close(force: true);
+    super.dispose();
+  }
+
+  String _mimeForPath(String path) {
+    final l = path.toLowerCase();
+    if (l.endsWith('.webm')) return 'video/webm';
+    if (l.endsWith('.mkv')) return 'video/x-matroska';
+    if (l.endsWith('.mov')) return 'video/quicktime';
+    return 'video/mp4';
+  }
+
+  Future<void> _initEditor() async {
     final file = File(widget.task.outputPath);
     if (!await file.exists()) {
       if (!mounted) return;
@@ -83,19 +97,17 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
           }
         }
       }
-      if (dur <= 0) {
-        dur = widget.task.video.durationSeconds ?? 0;
-      }
+      if (dur <= 0) dur = widget.task.video.durationSeconds ?? 0;
+      await _startLocalServer(file);
       if (!mounted) return;
       setState(() {
         _loading = false;
         _totalDuration = dur;
         _width = w;
         _height = h;
-        _range = RangeValues(0, dur > 0 ? dur : 1);
-        if (dur <= 0) {
-          _error = 'Could not detect video duration.';
-        }
+        _clips
+          ..clear()
+          ..add(ClipSegment(start: 0, end: dur > 0 ? dur : 1));
       });
     } catch (e) {
       if (!mounted) return;
@@ -104,6 +116,167 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
         _error = 'Failed to inspect video: $e';
       });
     }
+  }
+
+  Future<void> _startLocalServer(File file) async {
+    final fileLength = await file.length();
+    final mime = _mimeForPath(file.path);
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server = server;
+    server.listen((HttpRequest req) async {
+      try {
+        if (req.uri.path == '/video') {
+          final range = req.headers.value(HttpHeaders.rangeHeader);
+          req.response.headers.set(HttpHeaders.contentTypeHeader, mime);
+          req.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+          req.response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+          if (range != null && range.startsWith('bytes=')) {
+            final parts = range.substring(6).split('-');
+            final start = (int.tryParse(parts[0]) ?? 0)
+                .clamp(0, fileLength > 0 ? fileLength - 1 : 0);
+            final end = (parts.length > 1 && parts[1].isNotEmpty)
+                ? (int.tryParse(parts[1]) ?? fileLength - 1)
+                : fileLength - 1;
+            final safeEnd = end.clamp(start, fileLength - 1);
+            req.response.statusCode = HttpStatus.partialContent;
+            req.response.headers.set(
+              HttpHeaders.contentRangeHeader,
+              'bytes $start-$safeEnd/$fileLength',
+            );
+            req.response.headers.contentLength = (safeEnd - start) + 1;
+            await req.response
+                .addStream(file.openRead(start, safeEnd + 1))
+                .catchError((_) {});
+          } else {
+            req.response.statusCode = HttpStatus.ok;
+            req.response.headers.contentLength = fileLength;
+            await req.response.addStream(file.openRead()).catchError((_) {});
+          }
+        } else {
+          req.response.headers.contentType = ContentType.html;
+          req.response.write(
+            '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center;}'
+            'video{width:100%;height:100%;object-fit:contain;background:#000;}</style></head>'
+            '<body><video id="v" src="/video" playsinline preload="metadata"></video></body></html>',
+          );
+        }
+        await req.response.close().catchError((_) {});
+      } catch (_) {
+        try {
+          await req.response.close();
+        } catch (_) {}
+      }
+    }, onError: (_) {});
+    _playerUrl = 'http://127.0.0.1:${server.port}/';
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 250), (_) async {
+      final c = _playerController;
+      if (!mounted || c == null) return;
+      try {
+        final res = await c.evaluateJavascript(
+          source:
+              '(() => { const v = document.getElementById("v"); return v ? {t: v.currentTime || 0, d: isFinite(v.duration) ? v.duration : 0, p: !v.paused && !v.ended} : null; })()',
+        );
+        if (!mounted || res is! Map) return;
+        final t = (res['t'] as num?)?.toDouble() ?? 0;
+        final d = (res['d'] as num?)?.toDouble() ?? 0;
+        final p = res['p'] == true;
+        final durChanged = _totalDuration <= 0 && d > 0;
+        if ((t - _position).abs() >= 0.08 || p != _isPlaying || durChanged) {
+          setState(() {
+            _position = t;
+            _isPlaying = p;
+            if (durChanged) {
+              _totalDuration = d;
+              if (_clips.length == 1 && _clips.first.end <= 1) {
+                _clips[0] = ClipSegment(start: 0, end: d);
+              }
+            }
+          });
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _seekTo(double seconds) async {
+    final target = _totalDuration > 0
+        ? seconds.clamp(0.0, _totalDuration)
+        : seconds.clamp(0.0, double.infinity);
+    setState(() => _position = target.toDouble());
+    try {
+      await _playerController?.evaluateJavascript(
+        source:
+            'const v = document.getElementById("v"); if (v) v.currentTime = ${target.toDouble()};',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _togglePlay() async {
+    try {
+      await _playerController?.evaluateJavascript(
+        source:
+            'const v = document.getElementById("v"); if (v) { v.paused ? v.play() : v.pause(); }',
+      );
+    } catch (_) {}
+  }
+
+  int _activeClipIndex() {
+    for (int i = 0; i < _clips.length; i++) {
+      if (_position >= _clips[i].start - 0.05 &&
+          _position <= _clips[i].end + 0.05) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  void _jumpPrevClip() {
+    if (_clips.isEmpty) return;
+    final idx = _activeClipIndex();
+    final cur = _clips[idx];
+    if (_position - cur.start > 0.4) {
+      _seekTo(cur.start);
+    } else if (idx > 0) {
+      _seekTo(_clips[idx - 1].start);
+    } else {
+      _seekTo(0);
+    }
+  }
+
+  void _jumpNextClip() {
+    if (_clips.isEmpty) return;
+    final idx = _activeClipIndex();
+    if (idx < _clips.length - 1) {
+      _seekTo(_clips[idx + 1].start);
+    } else {
+      _seekTo(_totalDuration);
+    }
+  }
+
+  void _splitAtPlayhead() {
+    final t = _position;
+    final idx = _clips.indexWhere((c) => t > c.start + 0.3 && t < c.end - 0.3);
+    if (idx < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Move playhead inside a clip (at least 0.3s from edge) to cut.'),
+          duration: Duration(seconds: 1),
+        ),
+      );
+      return;
+    }
+    final target = _clips[idx];
+    setState(() {
+      _clips.replaceRange(idx, idx + 1, [
+        ClipSegment(start: target.start, end: t, deleted: target.deleted),
+        ClipSegment(start: t, end: target.end, deleted: target.deleted),
+      ]);
+      _renderedPath = null;
+    });
   }
 
   String _fmt(double seconds) {
@@ -118,203 +291,98 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
     return h > 0 ? '$h:$mm:$ss.$tenths' : '$mm:$ss.$tenths';
   }
 
-  void _nudgeRange({double startDelta = 0, double endDelta = 0}) {
-    if (_totalDuration <= 0) return;
-    final nextStart = (_range.start + startDelta).clamp(0.0, _range.end - 0.3);
-    final nextEnd = (_range.end + endDelta).clamp(nextStart + 0.3, _totalDuration);
-    setState(() => _range = RangeValues(nextStart, nextEnd));
-  }
-
-  void _addClip() {
-    if (_totalDuration <= 0) return;
-    final start = _range.start.clamp(0.0, _totalDuration);
-    final end = _range.end.clamp(0.0, _totalDuration);
-    if (end - start < 0.3) {
+  Future<void> _showRenderSheet() async {
+    final kept = _clips.where((c) => !c.deleted).toList();
+    if (kept.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Clip must be at least 0.3 seconds long.')),
-      );
-      return;
-    }
-    setState(() {
-      _keptClips.add(_VideoClipRange(start, end));
-      _renderedPath = null;
-      _savedToGallery = false;
-    });
-  }
-
-  /// Uses `-ss <start> -i <input> -t <duration>` for accurate cuts.
-  /// Multi-clip segments force uniform H.264/AAC encoding so concat never breaks.
-  Future<bool> _cutSegment(
-    String inputPath,
-    String outputPath,
-    _VideoClipRange clip, {
-    bool forceReencode = false,
-  }) async {
-    final start = clip.start.toStringAsFixed(2);
-    final dur = clip.duration.toStringAsFixed(2);
-
-    Future<bool> validOutput() async {
-      final f = File(outputPath);
-      return await f.exists() && await f.length() > 1024;
-    }
-
-    if (!forceReencode) {
-      final copyCmd =
-          '-ss $start -i "$inputPath" -t $dur -c copy -avoid_negative_ts make_zero -movflags +faststart -y "$outputPath"';
-      final copySession = await FFmpegKit.execute(copyCmd);
-      if (ReturnCode.isSuccess(await copySession.getReturnCode()) &&
-          await validOutput()) {
-        return true;
-      }
-      try {
-        final partial = File(outputPath);
-        if (await partial.exists()) await partial.delete();
-      } catch (_) {}
-    }
-
-    final encCmd =
-        '-ss $start -i "$inputPath" -t $dur -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y "$outputPath"';
-    final encSession = await FFmpegKit.execute(encCmd);
-    return ReturnCode.isSuccess(await encSession.getReturnCode()) &&
-        await validOutput();
-  }
-
-  Future<bool> _saveVideoToGallery(String path) async {
-    if (!Platform.isAndroid && !Platform.isIOS) return false;
-    try {
-      final hasAccess = await Gal.hasPermission(toAlbum: true);
-      if (!hasAccess) {
-        final granted = await Gal.requestPermission(toAlbum: true);
-        if (!granted) return false;
-      }
-      await Gal.putVideo(path, album: 'Magic Browser');
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  Future<void> _renderAndSave() async {
-    if (_rendering || _totalDuration <= 0) return;
-    final clips = _keptClips.isNotEmpty
-        ? List<_VideoClipRange>.from(_keptClips)
-        : [_VideoClipRange(_range.start, _range.end)];
-
-    if (clips.any((c) => c.duration < 0.3)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Each clip must be at least 0.3 seconds long.')),
+        const SnackBar(content: Text('Keep at least 1 clip before rendering.')),
       );
       return;
     }
 
+    final chosen = await showModalBottomSheet<EditorRenderPreset>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) {
+        EditorRenderPreset temp = _renderPreset;
+        return StatefulBuilder(
+          builder: (ctx, setModal) => SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Render Resolution (120p – 4K)',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: EditorRenderPreset.all.map((p) {
+                      return ChoiceChip(
+                        label: Text(p.label),
+                        selected: temp.id == p.id,
+                        onSelected: (_) => setModal(() => temp = p),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () => Navigator.pop(ctx, temp),
+                      icon: const Icon(Icons.movie_creation_outlined),
+                      label: Text(
+                        'Render ${kept.length} Clip(s) as ${temp.label}',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+
+    if (chosen == null) return;
     setState(() {
+      _renderPreset = chosen;
       _rendering = true;
       _error = null;
       _renderedPath = null;
       _savedToGallery = false;
-      _statusText = 'Preparing ${clips.length} clip(s)...';
+      _statusText = 'Starting render...';
     });
 
-    Directory? tempDir;
-    try {
-      final docs = await getApplicationDocumentsDirectory();
-      final outDir = Directory('${docs.path}/vidbrowser_edited');
-      if (!await outDir.exists()) {
-        await outDir.create(recursive: true);
-      }
-      final baseName = File(widget.task.outputPath)
-          .uri
-          .pathSegments
-          .last
-          .replaceAll(RegExp(r'\.[^.]+$'), '');
-      final outPath =
-          '${outDir.path}/${baseName}_edited_${DateTime.now().millisecondsSinceEpoch}.mp4';
+    final result = await VideoClipRenderService.renderClips(
+      sourcePath: widget.task.outputPath,
+      keptClips: kept,
+      preset: chosen,
+      onStatus: (msg) {
+        if (mounted) setState(() => _statusText = msg);
+      },
+    );
 
-      bool ok = false;
-      if (clips.length == 1) {
-        if (!mounted) return;
-        setState(() => _statusText = 'Trimming clip...');
-        ok = await _cutSegment(widget.task.outputPath, outPath, clips.first);
+    if (!mounted) return;
+    setState(() {
+      _rendering = false;
+      if (result.success) {
+        _renderedPath = result.outputPath;
+        _savedToGallery = result.savedToGallery;
+        final fileName = File(result.outputPath!).uri.pathSegments.last;
+        _statusText = result.savedToGallery
+            ? 'Saved to Gallery as $fileName'
+            : 'Saved as $fileName';
       } else {
-        tempDir = await Directory.systemTemp.createTemp('mb_clip_edit_');
-        final segPaths = <String>[];
-        for (int i = 0; i < clips.length; i++) {
-          if (!mounted) return;
-          setState(
-            () => _statusText = 'Cutting clip ${i + 1} of ${clips.length}...',
-          );
-          final segPath = '${tempDir.path}/seg_$i.mp4';
-          final cutOk = await _cutSegment(
-            widget.task.outputPath,
-            segPath,
-            clips[i],
-            forceReencode: true,
-          );
-          if (!cutOk) {
-            throw Exception('Failed to cut clip ${i + 1}.');
-          }
-          segPaths.add(segPath);
-        }
-
-        if (!mounted) return;
-        setState(() => _statusText = 'Merging kept clips...');
-        final listFile = File('${tempDir.path}/concat_list.txt');
-        final listContent = segPaths
-            .map((p) => "file '${p.replaceAll("'", "'\\''")}'")
-            .join('\n');
-        await listFile.writeAsString(listContent);
-
-        final copyConcatCmd =
-            '-f concat -safe 0 -i "${listFile.path}" -c copy -movflags +faststart -y "$outPath"';
-        final concatSession = await FFmpegKit.execute(copyConcatCmd);
-        ok = ReturnCode.isSuccess(await concatSession.getReturnCode()) &&
-            await File(outPath).exists() &&
-            await File(outPath).length() > 1024;
-
-        if (!ok) {
-          final encConcatCmd =
-              '-f concat -safe 0 -i "${listFile.path}" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart -y "$outPath"';
-          final encSession = await FFmpegKit.execute(encConcatCmd);
-          ok = ReturnCode.isSuccess(await encSession.getReturnCode()) &&
-              await File(outPath).exists() &&
-              await File(outPath).length() > 1024;
-        }
-      }
-
-      if (!ok) {
-        throw Exception('FFmpeg could not render the edited video.');
-      }
-
-      bool gallerySaved = false;
-      if (Platform.isAndroid || Platform.isIOS) {
-        if (!mounted) return;
-        setState(() => _statusText = 'Saving to Gallery...');
-        gallerySaved = await _saveVideoToGallery(outPath);
-      }
-
-      if (!mounted) return;
-      setState(() {
-        _rendering = false;
-        _renderedPath = outPath;
-        _savedToGallery = gallerySaved;
-        _statusText = gallerySaved
-            ? 'Rendered & saved to Gallery (Magic Browser).'
-            : 'Rendered & saved inside app storage.';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _rendering = false;
-        _error = 'Render failed: $e';
+        _error = result.error ?? 'Render failed.';
         _statusText = '';
-      });
-    } finally {
-      try {
-        if (tempDir != null && await tempDir.exists()) {
-          await tempDir.delete(recursive: true);
-        }
-      } catch (_) {}
-    }
+      }
+    });
   }
 
   Future<void> _playRendered() async {
@@ -323,19 +391,19 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
     final f = File(path);
     final size = await f.exists() ? await f.length() : 0;
     if (!mounted) return;
-    final editedTitle = '${widget.task.displayLabel} (Edited)';
+    final fileName = f.uri.pathSegments.last;
     final editedTask = DownloadTaskItem(
       id: 'edited_${DateTime.now().millisecondsSinceEpoch}',
-      customName: editedTitle,
+      customName: fileName,
       video: DetectedVideo(
         url: 'file://$path',
-        title: editedTitle,
+        title: fileName,
         pageUrl: widget.task.video.pageUrl,
         streamType: StreamType.direct,
         mimeType: 'video/mp4',
-        durationSeconds: _keptClips.isNotEmpty
-            ? _keptClips.fold<double>(0, (s, c) => s + c.duration)
-            : (_range.end - _range.start),
+        durationSeconds: _clips
+            .where((c) => !c.deleted)
+            .fold<double>(0, (s, c) => s + c.duration),
         width: _width > 0 ? _width : widget.task.video.width,
         height: _height > 0 ? _height : widget.task.video.height,
       ),
@@ -365,227 +433,119 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final keptTotal = _keptClips.fold<double>(0, (sum, c) => sum + c.duration);
-    final divisions = _totalDuration > 1
-        ? (_totalDuration * 2).round().clamp(2, 600)
-        : null;
+    final keptCount = _clips.where((c) => !c.deleted).length;
+    final activeIdx = _activeClipIndex();
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Trim & Cut Video'),
+        title: Text(
+          widget.task.displayLabel,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        actions: [
+          FilledButton.tonalIcon(
+            onPressed: _rendering || _loading ? null : _showRenderSheet,
+            icon: const Icon(Icons.save_alt_rounded, size: 18),
+            label: const Text('Render'),
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: SafeArea(
         top: false,
         child: _loading
             ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+            : Column(
                 children: [
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.task.displayLabel,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Duration: ${_fmt(_totalDuration)}'
-                            '${_width > 0 && _height > 0 ? ' • ${_width}x$_height' : ''}'
-                            ' • ${widget.task.sizeSummary}',
-                            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                          ),
-                        ],
-                      ),
+                  Expanded(
+                    flex: 5,
+                    child: Container(
+                      width: double.infinity,
+                      color: Colors.black,
+                      child: _playerUrl == null
+                          ? Center(
+                              child: Text(
+                                _error ?? 'Unable to load preview.',
+                                style: const TextStyle(color: Colors.white70),
+                              ),
+                            )
+                          : InAppWebView(
+                              initialUrlRequest:
+                                  URLRequest(url: WebUri(_playerUrl!)),
+                              initialSettings: InAppWebViewSettings(
+                                javaScriptEnabled: true,
+                                mediaPlaybackRequiresUserGesture: false,
+                                allowsInlineMediaPlayback: true,
+                              ),
+                              onWebViewCreated: (c) {
+                                _playerController = c;
+                                _startPolling();
+                              },
+                            ),
                     ),
                   ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      _error!,
-                      style: const TextStyle(color: Colors.redAccent, fontSize: 13),
-                    ),
-                  ],
-                  if (_totalDuration > 0) ...[
-                    const SizedBox(height: 20),
-                    Text(
-                      '1. Select Clip Range',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleSmall
-                          ?.copyWith(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text('Start: ${_fmt(_range.start)}'),
-                        Text(
-                          'Selected: ${_fmt(_range.end - _range.start)}',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: cs.primary,
-                          ),
-                        ),
-                        Text('End: ${_fmt(_range.end)}'),
-                      ],
-                    ),
-                    RangeSlider(
-                      min: 0,
-                      max: _totalDuration,
-                      divisions: divisions,
-                      values: _range,
-                      labels: RangeLabels(_fmt(_range.start), _fmt(_range.end)),
-                      onChanged: _rendering
-                          ? null
-                          : (vals) => setState(() => _range = vals),
-                    ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Wrap(
-                          spacing: 4,
-                          children: [
-                            ActionChip(
-                              label: const Text('S -1s'),
-                              onPressed: _rendering ? null : () => _nudgeRange(startDelta: -1),
-                            ),
-                            ActionChip(
-                              label: const Text('S +1s'),
-                              onPressed: _rendering ? null : () => _nudgeRange(startDelta: 1),
-                            ),
-                          ],
-                        ),
-                        Wrap(
-                          spacing: 4,
-                          children: [
-                            ActionChip(
-                              label: const Text('E -1s'),
-                              onPressed: _rendering ? null : () => _nudgeRange(endDelta: -1),
-                            ),
-                            ActionChip(
-                              label: const Text('E +1s'),
-                              onPressed: _rendering ? null : () => _nudgeRange(endDelta: 1),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _rendering ? null : _addClip,
-                            icon: const Icon(Icons.add_circle_outline),
-                            label: const Text('Keep This Clip'),
-                          ),
-                        ),
-                        if (_keptClips.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          TextButton(
-                            onPressed: _rendering
-                                ? null
-                                : () => setState(() => _keptClips.clear()),
-                            child: const Text('Clear'),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    Text(
-                      '2. Kept Clips (${_keptClips.length}${_keptClips.isNotEmpty ? ' • Total ${_fmt(keptTotal)}' : ''})',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleSmall
-                          ?.copyWith(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 8),
-                    if (_keptClips.isEmpty)
-                      Text(
-                        'No clips added yet. Tap "Keep This Clip" to collect multiple clips, or render the selected range directly.',
-                        style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
-                      )
-                    else
-                      ...List.generate(_keptClips.length, (i) {
-                        final clip = _keptClips[i];
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          child: ListTile(
-                            dense: true,
-                            leading: CircleAvatar(
-                              radius: 14,
-                              child: Text('${i + 1}', style: const TextStyle(fontSize: 12)),
-                            ),
-                            title: Text('${_fmt(clip.start)}  →  ${_fmt(clip.end)}'),
-                            subtitle: Text('Length: ${_fmt(clip.duration)}'),
-                            trailing: IconButton(
-                              tooltip: 'Delete clip',
-                              icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                              onPressed: _rendering
-                                  ? null
-                                  : () => setState(() => _keptClips.removeAt(i)),
-                            ),
-                          ),
-                        );
-                      }),
-                    const SizedBox(height: 20),
-                    if (_rendering) ...[
-                      const LinearProgressIndicator(),
-                      const SizedBox(height: 8),
-                      Text(
-                        _statusText,
-                        style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
-                    FilledButton.icon(
-                      onPressed: _rendering ? null : _renderAndSave,
-                      icon: const Icon(Icons.content_cut_rounded),
-                      label: Text(
-                        _keptClips.length > 1
-                            ? 'Render ${_keptClips.length} Clips & Save to Gallery'
-                            : 'Trim & Save to Gallery',
-                      ),
-                    ),
-                    if (_renderedPath != null) ...[
-                      const SizedBox(height: 14),
-                      Card(
-                        color: cs.primaryContainer.withValues(alpha: 0.45),
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(Icons.check_circle, color: cs.primary, size: 20),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      _statusText,
-                                      style: const TextStyle(fontWeight: FontWeight.w600),
-                                    ),
+                  ClipEditorTransportBar(
+                    isPlaying: _isPlaying,
+                    rendering: _rendering,
+                    position: _position,
+                    totalDuration: _totalDuration,
+                    keptCount: keptCount,
+                    totalClips: _clips.length,
+                    onSeek: _seekTo,
+                    onTogglePlay: _togglePlay,
+                    onPrevClip: _jumpPrevClip,
+                    onNextClip: _jumpNextClip,
+                    onSplit: _splitAtPlayhead,
+                  ),
+                  const SizedBox(height: 8),
+                  ClipCardsStrip(
+                    clips: _clips,
+                    activeIndex: activeIdx,
+                    rendering: _rendering,
+                    onTapClip: (clip) => _seekTo(clip.start),
+                    onToggleDelete: (clip) => setState(() => clip.deleted = !clip.deleted),
+                  ),
+                  if (_rendering || _error != null || _renderedPath != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                      child: Column(
+                        children: [
+                          if (_rendering) ...[
+                            const LinearProgressIndicator(),
+                            const SizedBox(height: 4),
+                            Text(_statusText, style: const TextStyle(fontSize: 12)),
+                          ] else if (_error != null)
+                            Text(
+                              _error!,
+                              style: const TextStyle(
+                                color: Colors.redAccent,
+                                fontSize: 12,
+                              ),
+                            )
+                          else if (_renderedPath != null)
+                            Row(
+                              children: [
+                                Icon(Icons.check_circle, color: cs.primary, size: 18),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    _statusText,
+                                    style: const TextStyle(fontSize: 12),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                ],
-                              ),
-                              const SizedBox(height: 10),
-                              FilledButton.tonalIcon(
-                                onPressed: _playRendered,
-                                icon: const Icon(Icons.play_arrow_rounded),
-                                label: const Text('Play Edited Video'),
-                              ),
-                            ],
-                          ),
-                        ),
+                                ),
+                                TextButton.icon(
+                                  onPressed: _playRendered,
+                                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                                  label: const Text('Play'),
+                                ),
+                              ],
+                            ),
+                        ],
                       ),
-                    ],
-                  ],
+                    ),
                 ],
               ),
       ),

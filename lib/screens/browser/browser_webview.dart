@@ -362,17 +362,35 @@ extension _BrowserWebViewExt on _BrowserScreenState {
       onDownloadStartRequest: (controller, downloadStartRequest) async {
         final dUrl = downloadStartRequest.url.toString();
         final lower = dUrl.toLowerCase();
-        if (lower.startsWith('http')) {
+        if (!lower.startsWith('http')) return;
+        final mime = (downloadStartRequest.mimeType ?? '').toLowerCase();
+        final isMedia = mime.startsWith('video/') ||
+            mime.startsWith('audio/') ||
+            mime.contains('mpegurl') ||
+            mime.contains('dash+xml') ||
+            RegExp(r'\.(mp4|webm|mkv|mov|m4v|m3u8|mpd|mp3|m4a|aac|ogg|wav|flac)(\?.*|#.*)?$').hasMatch(lower);
+        final fileName = downloadStartRequest.suggestedFilename?.trim();
+        final title = (fileName != null && fileName.isNotEmpty) ? fileName : t.title;
+        if (isMedia) {
           await _registerDetectedVideo(t, {
             'url': dUrl,
-            'title': downloadStartRequest.suggestedFilename ?? t.title,
+            'title': title,
             'pageUrl': t.url,
             'streamType': lower.contains('.m3u8')
                 ? 'hls'
                 : (lower.contains('.mpd') ? 'dash' : 'direct'),
-            'mimeType': downloadStartRequest.mimeType ?? 'video/mp4',
+            'mimeType': mime.isNotEmpty ? mime : 'video/mp4',
           });
           if (mounted) _showDetectedVideosSheet();
+        } else {
+          final fileItem = DetectedVideo(
+            url: dUrl,
+            title: title,
+            pageUrl: t.url,
+            streamType: StreamType.direct,
+            mimeType: mime.isNotEmpty ? mime : 'application/octet-stream',
+          );
+          await widget.downloadManager.enqueueDownload(fileItem, customName: title);
         }
       },
       onProgressChanged: (_, progress) {
