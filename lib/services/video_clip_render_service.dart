@@ -9,11 +9,13 @@ class ClipSegment {
   final double start;
   final double end;
   bool deleted;
+  String? thumbnailPath;
 
   ClipSegment({
     required this.start,
     required this.end,
     this.deleted = false,
+    this.thumbnailPath,
   });
 
   double get duration => (end - start).clamp(0.0, double.infinity);
@@ -42,69 +44,15 @@ class EditorRenderPreset {
 
   static const List<EditorRenderPreset> all = [
     original,
-    EditorRenderPreset(
-      id: '120p',
-      label: '120p',
-      height: 120,
-      videoBitrateKbps: 120,
-      audioBitrateKbps: 64,
-    ),
-    EditorRenderPreset(
-      id: '144p',
-      label: '144p',
-      height: 144,
-      videoBitrateKbps: 150,
-      audioBitrateKbps: 64,
-    ),
-    EditorRenderPreset(
-      id: '240p',
-      label: '240p',
-      height: 240,
-      videoBitrateKbps: 350,
-      audioBitrateKbps: 64,
-    ),
-    EditorRenderPreset(
-      id: '360p',
-      label: '360p',
-      height: 360,
-      videoBitrateKbps: 700,
-      audioBitrateKbps: 96,
-    ),
-    EditorRenderPreset(
-      id: '480p',
-      label: '480p',
-      height: 480,
-      videoBitrateKbps: 1200,
-      audioBitrateKbps: 128,
-    ),
-    EditorRenderPreset(
-      id: '720p',
-      label: '720p HD',
-      height: 720,
-      videoBitrateKbps: 2800,
-      audioBitrateKbps: 128,
-    ),
-    EditorRenderPreset(
-      id: '1080p',
-      label: '1080p FHD',
-      height: 1080,
-      videoBitrateKbps: 5500,
-      audioBitrateKbps: 160,
-    ),
-    EditorRenderPreset(
-      id: '1440p',
-      label: '1440p 2K',
-      height: 1440,
-      videoBitrateKbps: 10000,
-      audioBitrateKbps: 192,
-    ),
-    EditorRenderPreset(
-      id: '2160p',
-      label: '4K (2160p)',
-      height: 2160,
-      videoBitrateKbps: 20000,
-      audioBitrateKbps: 192,
-    ),
+    EditorRenderPreset(id: '120p', label: '120p', height: 120, videoBitrateKbps: 120, audioBitrateKbps: 64),
+    EditorRenderPreset(id: '144p', label: '144p', height: 144, videoBitrateKbps: 150, audioBitrateKbps: 64),
+    EditorRenderPreset(id: '240p', label: '240p', height: 240, videoBitrateKbps: 350, audioBitrateKbps: 64),
+    EditorRenderPreset(id: '360p', label: '360p', height: 360, videoBitrateKbps: 700, audioBitrateKbps: 96),
+    EditorRenderPreset(id: '480p', label: '480p', height: 480, videoBitrateKbps: 1200, audioBitrateKbps: 128),
+    EditorRenderPreset(id: '720p', label: '720p HD', height: 720, videoBitrateKbps: 2800, audioBitrateKbps: 128),
+    EditorRenderPreset(id: '1080p', label: '1080p FHD', height: 1080, videoBitrateKbps: 5500, audioBitrateKbps: 160),
+    EditorRenderPreset(id: '1440p', label: '1440p 2K', height: 1440, videoBitrateKbps: 10000, audioBitrateKbps: 192),
+    EditorRenderPreset(id: '2160p', label: '4K (2160p)', height: 2160, videoBitrateKbps: 20000, audioBitrateKbps: 192),
   ];
 }
 
@@ -124,6 +72,35 @@ class ClipRenderOutput {
 
 class VideoClipRenderService {
   VideoClipRenderService._();
+
+  /// Extracts a single JPEG frame thumbnail at [atSeconds] for clip card previews.
+  static Future<String?> extractFrameThumbnail(
+    String sourcePath,
+    double atSeconds,
+  ) async {
+    try {
+      final tmp = await getTemporaryDirectory();
+      final dir = Directory('${tmp.path}/mb_clip_thumbs');
+      if (!await dir.exists()) await dir.create(recursive: true);
+      final stamp = (atSeconds * 100).round();
+      final hash = sourcePath.hashCode.abs();
+      final outPath = '${dir.path}/f_${hash}_$stamp.jpg';
+      final f = File(outPath);
+      if (await f.exists() && await f.length() > 256) return outPath;
+      final t = atSeconds.clamp(0.0, double.infinity).toStringAsFixed(2);
+      final cmd =
+          '-ss $t -i "$sourcePath" -frames:v 1 -vf "scale=180:-1" -q:v 4 -y "$outPath"';
+      final s = await FFmpegKit.execute(cmd);
+      if (ReturnCode.isSuccess(await s.getReturnCode()) &&
+          await f.exists() &&
+          await f.length() > 256) {
+        return outPath;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Uses original file name; appends `_edited` (or `_edited_2`, ...) only if a file collides.
   static Future<String> resolveOutputPath(String sourcePath) async {

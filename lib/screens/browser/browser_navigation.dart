@@ -14,9 +14,6 @@ extension _BrowserNavigationExt on _BrowserScreenState {
         settings: s,
       ),
     );
-    await _activeTab.controller?.evaluateJavascript(
-      source: 'window.__vbAllowBackgroundPlay = ${s.backgroundPlayEnabled};',
-    );
   }
 
   InAppWebViewSettings _buildWebViewSettings({
@@ -45,7 +42,7 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       useShouldInterceptRequest: false,
       javaScriptCanOpenWindowsAutomatically: !settings.blockPopups,
       supportMultipleWindows: true,
-      isInspectable: true,
+      isInspectable: false,
       contentBlockers:
           settings.adBlockEnabled ? AdBlockerService.buildContentBlockers() : [],
     );

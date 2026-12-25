@@ -2,9 +2,14 @@ part of '../browser_screen.dart';
 
 extension _BrowserDownloadsSheetExt on _BrowserScreenState {
   void _showDetectedVideosSheet() {
-    _activeTab.controller?.evaluateJavascript(
-      source: 'if (window.__vidBrowserScanNow) window.__vidBrowserScanNow();',
-    );
+    final c = _activeTab.controller;
+    if (c != null) {
+      c.evaluateJavascript(source: kVideoSnifferUserScript).then((_) {
+        c.evaluateJavascript(
+          source: 'if (window.__vidBrowserScanNow) window.__vidBrowserScanNow();',
+        );
+      });
+    }
     final list = _activeTab.detectedVideos.values.toList().reversed.toList();
 
     showModalBottomSheet(

@@ -1,28 +1,48 @@
-/// JavaScript injected into InAppWebView to detect playable non-DRM videos
-/// across Android, iOS, Windows, macOS, and Linux.
+/// On-demand JavaScript injected into InAppWebView when the user taps the
+/// red Detect/Download button.
 ///
-/// Observes:
-///  1. HTML5 `<video>`, `<source>`, lazy `data-src`/`data-video` attributes
-///  2. `<meta property="og:video*">` & direct `<a href="*.mp4|webm|m3u8">` links
-///  3. `window.fetch` and `XMLHttpRequest` requests matching video MIME/ext
-///  4. `performance.getEntriesByType('resource')` for streams loaded early
-///  5. Same-origin `<iframe>` video elements
-///
-/// Intentionally skips `blob:` / EME DRM-protected streams (Widevine/FairPlay)
-/// and reports them once via `onDrmDetected` so the UI can explain, instead
-/// of silently hiding them, that they cannot be downloaded as plain files.
+/// Detects ONLY the single MAIN video on the current page using weighted
+/// scoring (playing state, controls, duration, rendered size, intrinsic
+/// resolution) while ignoring tiny thumbnail/hover preview clips, ad videos,
+/// and 400+ link scans.
 const String kVideoSnifferUserScript = r'''
 (function() {
-  if (window.__vidBrowserSnifferInstalled) return;
-  window.__vidBrowserSnifferInstalled = true;
-
-  const reportedMeta = new Map();
-  let drmReported = false;
   const videoExtRegex = /\.(mp4|webm|mkv|mov|m4v|m3u8|mpd|mp3|m4a|aac|ogg|wav|flac)(\?.*|#.*)?$/i;
+  const ignoreUrlRegex = /(thumb|thumbnail|preview|sprite|hover|teaser|adserver|doubleclick|googlesyndication|banner_ad|popunder|\.(ts|m4s|vtt|srt|jpg|jpeg|png|webp|gif)(\?.*|#.*)?$)/i;
+
+  function resolveUrl(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    try { return new URL(raw, window.location.href).href; } catch (e) { return raw; }
+  }
+
+  function isValidUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    if (url.startsWith('blob:') || url.startsWith('data:')) return false;
+    if (!(url.startsWith('http://') || url.startsWith('https://'))) return false;
+    return !ignoreUrlRegex.test(url);
+  }
+
+  function guessStreamType(url, mime) {
+    const u = (url || '').toLowerCase();
+    const m = (mime || '').toLowerCase();
+    if (u.includes('.m3u8') || m.includes('mpegurl')) return 'hls';
+    if (u.includes('.mpd') || m.includes('dash+xml')) return 'dash';
+    return 'direct';
+  }
+
+  function getPagePoster() {
+    try {
+      const m = document.querySelector(
+        'meta[property="og:image"], meta[property="og:image:secure_url"], meta[name="twitter:image"], link[rel="image_src"]'
+      );
+      const val = m && (m.getAttribute('content') || m.getAttribute('href'));
+      return val ? resolveUrl(val) : null;
+    } catch (e) {
+      return null;
+    }
+  }
 
   function reportDrm(video) {
-    if (drmReported) return;
-    drmReported = true;
     try {
       if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
         window.flutter_inappwebview.callHandler('onDrmDetected', {
@@ -34,406 +54,179 @@ const String kVideoSnifferUserScript = r'''
     } catch (e) {}
   }
 
-  function guessMimeType(url, mime, fallback) {
-    const m = (mime || '').trim();
-    if (m) return m;
-    const u = (url || '').toLowerCase();
-    if (u.includes('.mp3')) return 'audio/mpeg';
-    if (u.includes('.m4a')) return 'audio/mp4';
-    if (u.includes('.aac')) return 'audio/aac';
-    if (u.includes('.ogg')) return 'audio/ogg';
-    if (u.includes('.wav')) return 'audio/wav';
-    if (u.includes('.flac')) return 'audio/flac';
-    if (u.includes('.webm')) return 'video/webm';
-    return fallback || 'video/mp4';
-  }
-
-  function guessStreamType(url, mime) {
-    const u = (url || '').toLowerCase();
-    const m = (mime || '').toLowerCase();
-    if (u.includes('.m3u8') || m.includes('mpegurl')) return 'hls';
-    if (u.includes('.mpd') || m.includes('dash+xml')) return 'dash';
-    return 'direct';
-  }
-
-  function resolveUrl(raw) {
-    if (!raw || typeof raw !== 'string') return '';
-    try {
-      return new URL(raw, window.location.href).href;
-    } catch (e) {
-      return raw;
-    }
-  }
-
-  function isValidUrl(url) {
-    if (!url || typeof url !== 'string') return false;
-    if (url.startsWith('blob:') || url.startsWith('data:')) return false;
-    return url.startsWith('http://') || url.startsWith('https://');
-  }
-
   function reportVideo(payload) {
     const resolved = resolveUrl(payload.url);
-    if (!isValidUrl(resolved)) return;
+    if (!isValidUrl(resolved)) return false;
     payload.url = resolved;
-
-    const prev = reportedMeta.get(resolved);
-    const hasNewSize = payload.width && payload.height && (!prev || !prev.width || !prev.height);
-    const hasNewDur = payload.duration && isFinite(payload.duration) && payload.duration > 0 && (!prev || !prev.duration);
-    const hasNewPoster = payload.poster && (!prev || !prev.poster);
-    if (prev && !hasNewSize && !hasNewDur && !hasNewPoster) return;
-    reportedMeta.set(resolved, {
-      width: payload.width || (prev && prev.width) || 0,
-      height: payload.height || (prev && prev.height) || 0,
-      duration: payload.duration || (prev && prev.duration) || 0,
-      poster: payload.poster || (prev && prev.poster) || null,
-    });
-
     try {
       if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
         window.flutter_inappwebview.callHandler('onVideoDetected', payload);
+        return true;
       }
     } catch (e) {}
+    return false;
   }
 
-  function getFallbackPoster() {
-    try {
-      const m = document.querySelector(
-        'meta[property="og:image"], meta[property="og:image:secure_url"], meta[name="twitter:image"], meta[name="twitter:image:src"], link[rel="image_src"]'
-      );
-      const val = m && (m.getAttribute('content') || m.getAttribute('href'));
-      return val ? resolveUrl(val) : null;
-    } catch (e) {
-      return null;
+  function bestUrlForVideo(video) {
+    const candidates = [
+      video.currentSrc,
+      video.src,
+      video.getAttribute('data-src'),
+      video.getAttribute('data-video'),
+      video.getAttribute('data-video-url'),
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+      const u = resolveUrl(candidates[i]);
+      if (isValidUrl(u)) return { url: u, mime: u.toLowerCase().includes('.webm') ? 'video/webm' : 'video/mp4' };
     }
+    const sources = video.querySelectorAll('source');
+    for (let j = 0; j < sources.length; j++) {
+      const u = resolveUrl(sources[j].src || sources[j].getAttribute('data-src'));
+      if (isValidUrl(u)) return { url: u, mime: sources[j].type || 'video/mp4' };
+    }
+    return null;
   }
 
-  function captureVideoPoster(video) {
-    try {
-      if (video.poster) return resolveUrl(video.poster);
-      if (video.parentElement) {
-        const img = video.parentElement.querySelector('img[src]');
-        if (img && img.src && img.src.startsWith('http')) return resolveUrl(img.src);
-      }
-    } catch (e) {}
-    return getFallbackPoster();
-  }
-
-  function scanVideoElement(video) {
-    try {
-      if (video.mediaKeys) { reportDrm(video); return; }
-      const baseTitle = document.title || 'Web Video';
-      const w = video.videoWidth || null;
-      const h = video.videoHeight || null;
-      const dur = isFinite(video.duration) ? video.duration : null;
-      const poster = captureVideoPoster(video);
-
-      const candidates = [
-        video.currentSrc,
-        video.src,
-        video.getAttribute('data-src'),
-        video.getAttribute('data-video'),
-        video.getAttribute('data-video-url'),
-      ];
-      candidates.forEach((raw) => {
-        const u = resolveUrl(raw);
-        if (isValidUrl(u)) {
-          reportVideo({
-            url: u,
-            title: baseTitle,
-            pageUrl: window.location.href,
-            streamType: guessStreamType(u, ''),
-            mimeType: u.toLowerCase().includes('.webm') ? 'video/webm' : 'video/mp4',
-            width: w,
-            height: h,
-            duration: dur,
-            poster: poster,
-          });
-        }
-      });
-
-      video.querySelectorAll('source').forEach((s) => {
-        const u = resolveUrl(s.src || s.getAttribute('data-src'));
-        if (isValidUrl(u)) {
-          reportVideo({
-            url: u,
-            title: baseTitle,
-            pageUrl: window.location.href,
-            streamType: guessStreamType(u, s.type),
-            mimeType: s.type || 'video/mp4',
-            width: w,
-            height: h,
-            duration: dur,
-            poster: poster,
-          });
-        }
-      });
-    } catch (e) {}
-  }
-
-  function scanMetaAndLinks(doc) {
-    try {
-      const baseTitle = document.title || 'Web Video';
-      doc.querySelectorAll(
-        'meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]'
-      ).forEach((m) => {
-        const u = resolveUrl(m.getAttribute('content'));
-        if (isValidUrl(u) && videoExtRegex.test(u)) {
-          reportVideo({
-            url: u,
-            title: baseTitle,
-            pageUrl: window.location.href,
-            streamType: guessStreamType(u, ''),
-            mimeType: 'video/mp4',
-          });
-        }
-      });
-
-      const allLinks = doc.querySelectorAll('a[href]');
-      const linkLimit = Math.min(allLinks.length, 400);
-      for (let li = 0; li < linkLimit; li++) {
-        const a = allLinks[li];
-        const href = resolveUrl(a.getAttribute('href'));
-        if (isValidUrl(href) && videoExtRegex.test(href)) {
-          reportVideo({
-            url: href,
-            title: (a.textContent && a.textContent.trim()) || baseTitle,
-            pageUrl: window.location.href,
-            streamType: guessStreamType(href, ''),
-            mimeType: guessMimeType(href, '', 'video/mp4'),
-          });
-        }
-      }
-    } catch (e) {}
-  }
-
-  function scanDocument(doc, skipLinks) {
+  function collectVideos(doc, out) {
     try {
       if (!doc || !doc.querySelectorAll) return;
-      doc.querySelectorAll('video').forEach(scanVideoElement);
-      doc.querySelectorAll('audio').forEach((audio) => {
+      const list = doc.querySelectorAll('video');
+      for (let i = 0; i < list.length; i++) out.push(list[i]);
+      const frames = doc.querySelectorAll('iframe');
+      for (let j = 0; j < frames.length; j++) {
         try {
-          const baseTitle = document.title || 'Web Audio';
-          const dur = isFinite(audio.duration) ? audio.duration : null;
-          const srcs = [audio.currentSrc, audio.src, audio.getAttribute('data-src')];
-          srcs.forEach((raw) => {
-            const u = resolveUrl(raw);
-            if (isValidUrl(u)) {
-              reportVideo({
-                url: u,
-                title: baseTitle,
-                pageUrl: window.location.href,
-                streamType: guessStreamType(u, ''),
-                mimeType: guessMimeType(u, '', 'audio/mpeg'),
-                duration: dur,
-              });
-            }
-          });
-          audio.querySelectorAll('source').forEach((srcEl) => {
-            const u = resolveUrl(srcEl.src || srcEl.getAttribute('data-src'));
-            if (isValidUrl(u)) {
-              reportVideo({
-                url: u,
-                title: baseTitle,
-                pageUrl: window.location.href,
-                streamType: guessStreamType(u, srcEl.type),
-                mimeType: guessMimeType(u, srcEl.type, 'audio/mpeg'),
-                duration: dur,
-              });
-            }
-          });
+          if (frames[j].contentDocument) collectVideos(frames[j].contentDocument, out);
         } catch (e) {}
-      });
-      if (!skipLinks) {
-        scanMetaAndLinks(doc);
-      }
-      doc.querySelectorAll('iframe').forEach((frame) => {
-        try {
-          if (frame.contentDocument) scanDocument(frame.contentDocument, skipLinks);
-        } catch (e) {}
-      });
-    } catch (e) {}
-  }
-
-  function scanPerformanceResources() {
-    try {
-      if (!window.performance || !performance.getEntriesByType) return;
-      const entries = performance.getEntriesByType('resource');
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i];
-        const rUrl = resolveUrl(entry && entry.name);
-        if (isValidUrl(rUrl) && videoExtRegex.test(rUrl)) {
-          reportVideo({
-            url: rUrl,
-            title: document.title || 'Web Video',
-            pageUrl: window.location.href,
-            streamType: guessStreamType(rUrl, ''),
-            mimeType: guessMimeType(rUrl, '', 'video/mp4'),
-          });
-        }
       }
     } catch (e) {}
   }
 
-  function scanAll() {
-    scanDocument(document);
-    scanPerformanceResources();
-  }
-
-  // Expose manual re-scan for Flutter Download button
-  window.__vidBrowserScanNow = function() {
-    scanAll();
-    return reportedMeta.size;
-  };
-
-  // Find ONLY an actively playing <video> element (never triggers on normal webpages)
-  function findActiveVideo() {
-    const videos = Array.from(document.querySelectorAll('video'));
-    if (!videos.length) return null;
-    const playing = videos.filter(
-      (v) => !v.paused && !v.ended && v.readyState >= 2 && v.currentTime > 0
-    );
-    if (!playing.length) return null;
-    let best = playing[0];
-    let bestArea = 0;
-    for (const v of playing) {
-      const rect = v.getBoundingClientRect();
-      const area = rect.width * rect.height;
-      if (area >= bestArea) {
-        bestArea = area;
-        best = v;
-      }
-    }
-    return best;
-  }
-
-  function notifyPlaybackState() {
-    try {
-      const active = findActiveVideo();
-      if (window.flutter_inappwebview && window.flutter_inappwebview.callHandler) {
-        window.flutter_inappwebview.callHandler('onVideoPlaybackChanged', {
-          isPlaying: !!active,
-          width: active ? (active.videoWidth || Math.round(active.getBoundingClientRect().width) || 16) : 0,
-          height: active ? (active.videoHeight || Math.round(active.getBoundingClientRect().height) || 9) : 0,
-        });
-      }
-    } catch (e) {}
-  }
-
-  window.__vidBrowserGetActiveVideo = function() {
-    const v = findActiveVideo();
-    if (!v) return null;
+  function scoreVideo(v) {
     const rect = v.getBoundingClientRect();
-    const w = v.videoWidth || Math.round(rect.width) || 16;
-    const h = v.videoHeight || Math.round(rect.height) || 9;
-    return {
-      width: w,
-      height: h,
-      isPlaying: !v.paused && !v.ended,
-      src: v.currentSrc || v.src || '',
-    };
-  };
+    const rw = rect.width || 0;
+    const rh = rect.height || 0;
+    const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+    const playing = !v.paused && !v.ended && v.currentTime >= 0;
 
+    // Ignore tiny hidden/thumbnail video elements unless actively playing long content
+    if ((rw < 180 || rh < 100) && !(playing && dur > 10)) return -1;
+    // Ignore short looping muted hover previews without controls
+    if (v.loop && v.muted && dur > 0 && dur < 12 && !v.controls) return -1;
 
-
-  ['loadedmetadata', 'loadeddata', 'canplay', 'play', 'playing', 'pause', 'ended', 'emptied', 'resize'].forEach((evt) => {
-    document.addEventListener(evt, (e) => {
-      if (e.target && e.target.tagName === 'VIDEO') {
-        scanVideoElement(e.target);
-        notifyPlaybackState();
-      }
-    }, true);
-  });
-
-  let __vbScanTimer = null;
-  const observer = new MutationObserver((mutations) => {
-    if (__vbScanTimer) return;
-    let relevant = false;
-    for (let i = 0; i < mutations.length; i++) {
-      const added = mutations[i].addedNodes;
-      if (!added || !added.length) continue;
-      for (let j = 0; j < added.length; j++) {
-        const node = added[j];
-        if (node && node.nodeType === 1) {
-          const tag = node.tagName;
-          if (tag === 'VIDEO' || tag === 'AUDIO' || tag === 'SOURCE' || tag === 'IFRAME' ||
-              (node.querySelector && node.querySelector('video, audio, source, iframe'))) {
-            relevant = true;
-            break;
-          }
-        }
-      }
-      if (relevant) break;
-    }
-    if (!relevant) return;
-    __vbScanTimer = setTimeout(() => {
-      __vbScanTimer = null;
-      scanDocument(document, true);
-    }, 1500);
-  });
-  if (document.documentElement) {
-    observer.observe(document.documentElement, { childList: true, subtree: true });
-  } else {
-    document.addEventListener('DOMContentLoaded', () => {
-      if (document.documentElement) {
-        observer.observe(document.documentElement, { childList: true, subtree: true });
-      }
-      scanAll();
-    });
+    let score = 0;
+    if (playing && !v.muted) score += 1000;
+    else if (playing) score += 400;
+    if (v.controls) score += 250;
+    score += Math.min(dur, 7200) * 1.5;
+    score += (rw * rh) / 1000;
+    if ((v.videoWidth || 0) >= 320) score += 150;
+    if (v.mediaKeys) score += 50;
+    return score;
   }
 
-  const __vbIsYouTubeHost = (window.location.hostname || "").toLowerCase().includes("youtube.com");
-  const origFetch = window.fetch;
-  if (origFetch && !__vbIsYouTubeHost) {
-    window.fetch = async function(...args) {
-      const res = await origFetch.apply(this, args);
-      try {
-        const reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || res.url;
-        const ct = (res.headers && res.headers.get('content-type')) || '';
-        const cl = (res.headers && res.headers.get('content-length')) || null;
-        if (isValidUrl(resolveUrl(reqUrl)) && (videoExtRegex.test(reqUrl) || ct.startsWith('video/') || ct.startsWith('audio/') || ct.includes('mpegurl') || ct.includes('dash+xml'))) {
-          reportVideo({
-            url: reqUrl,
+  function scanMainVideo() {
+    const videos = [];
+    collectVideos(document, videos);
+
+    let bestVideo = null;
+    let bestScore = -1;
+    let bestMedia = null;
+
+    for (let i = 0; i < videos.length; i++) {
+      const v = videos[i];
+      const sc = scoreVideo(v);
+      if (sc < 0) continue;
+      if (v.mediaKeys) {
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestVideo = v;
+          bestMedia = null;
+        }
+        continue;
+      }
+      const media = bestUrlForVideo(v);
+      if (media && sc > bestScore) {
+        bestScore = sc;
+        bestVideo = v;
+        bestMedia = media;
+      }
+    }
+
+    if (bestVideo) {
+      if (bestVideo.mediaKeys && !bestMedia) {
+        reportDrm(bestVideo);
+        return 0;
+      }
+      if (bestMedia) {
+        const poster = bestVideo.poster ? resolveUrl(bestVideo.poster) : getPagePoster();
+        return reportVideo({
+          url: bestMedia.url,
+          title: document.title || 'Web Video',
+          pageUrl: window.location.href,
+          streamType: guessStreamType(bestMedia.url, bestMedia.mime),
+          mimeType: bestMedia.mime,
+          width: bestVideo.videoWidth || null,
+          height: bestVideo.videoHeight || null,
+          duration: isFinite(bestVideo.duration) ? bestVideo.duration : null,
+          poster: poster,
+        }) ? 1 : 0;
+      }
+    }
+
+    // Fallback 1: OpenGraph / Twitter main stream meta tag
+    try {
+      const meta = document.querySelector(
+        'meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[name="twitter:player:stream"]'
+      );
+      const metaUrl = meta && resolveUrl(meta.getAttribute('content'));
+      if (isValidUrl(metaUrl) && videoExtRegex.test(metaUrl)) {
+        return reportVideo({
+          url: metaUrl,
+          title: document.title || 'Web Video',
+          pageUrl: window.location.href,
+          streamType: guessStreamType(metaUrl, ''),
+          mimeType: 'video/mp4',
+          poster: getPagePoster(),
+        }) ? 1 : 0;
+      }
+    } catch (e) {}
+
+    // Fallback 2: Single best loaded stream from PerformanceResourceTiming
+    try {
+      if (window.performance && performance.getEntriesByType) {
+        const entries = performance.getEntriesByType('resource');
+        let bestEntry = null;
+        let bestRank = -1;
+        for (let i = 0; i < entries.length; i++) {
+          const e = entries[i];
+          const rUrl = resolveUrl(e && e.name);
+          if (!isValidUrl(rUrl) || !videoExtRegex.test(rUrl)) continue;
+          const lower = rUrl.toLowerCase();
+          const isManifest = lower.includes('.m3u8') || lower.includes('.mpd');
+          const size = e.transferSize || e.encodedBodySize || 0;
+          const rank = (isManifest ? 1e9 : 0) + size;
+          if (rank > bestRank) {
+            bestRank = rank;
+            bestEntry = rUrl;
+          }
+        }
+        if (bestEntry) {
+          return reportVideo({
+            url: bestEntry,
             title: document.title || 'Web Video',
             pageUrl: window.location.href,
-            streamType: guessStreamType(reqUrl, ct),
-            mimeType: ct || 'video/mp4',
-            contentLength: cl,
-          });
+            streamType: guessStreamType(bestEntry, ''),
+            mimeType: bestEntry.toLowerCase().includes('.webm') ? 'video/webm' : 'video/mp4',
+            poster: getPagePoster(),
+          }) ? 1 : 0;
         }
-      } catch (e) {}
-      return res;
-    };
-  }
-
-  const origOpen = XMLHttpRequest.prototype.open;
-  if (!__vbIsYouTubeHost) {
-  XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-    try {
-      this.__vbUrl = url;
-      this.addEventListener('readystatechange', function() {
-        if (this.readyState === 2) {
-          const fullUrl = resolveUrl(this.responseURL || this.__vbUrl);
-          const ct = this.getResponseHeader('content-type') || '';
-          const cl = this.getResponseHeader('content-length') || null;
-          if (isValidUrl(fullUrl) && (videoExtRegex.test(fullUrl) || ct.startsWith('video/') || ct.startsWith('audio/') || ct.includes('mpegurl') || ct.includes('dash+xml'))) {
-            reportVideo({
-              url: fullUrl,
-              title: document.title || 'Web Video',
-              pageUrl: window.location.href,
-              streamType: guessStreamType(fullUrl, ct),
-              mimeType: ct || 'video/mp4',
-              contentLength: cl,
-            });
-          }
-        }
-      });
+      }
     } catch (e) {}
-    return origOpen.call(this, method, url, ...rest);
-  };
+
+    return 0;
   }
 
-  setTimeout(scanAll, 500);
-  setTimeout(scanAll, 1500);
-  setTimeout(scanAll, 3500);
+  window.__vidBrowserSnifferInstalled = true;
+  window.__vidBrowserScanNow = scanMainVideo;
 })();
 ''';

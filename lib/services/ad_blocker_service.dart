@@ -218,7 +218,7 @@ class AdBlockerService {
       }
     };
 
-    setInterval(skipAdTick, 400);
+    setInterval(skipAdTick, 1000);
     document.addEventListener('DOMContentLoaded', ensureStyle);
   })();
   ''';

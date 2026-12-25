@@ -11,9 +11,9 @@ import '../services/video_clip_render_service.dart';
 import 'local_video_player_screen.dart';
 import 'video_clip_editor_widgets.dart';
 
-/// Compact video editor with live preview player, transport controls
-/// (First, Prev Clip, -5s, -2s, Play/Pause, +2s, +5s, Next Clip, Last),
-/// visual clip cards with Cut & Delete/Restore, and 120p–4K render export.
+/// Compact video editor with reliable JS playback controls (window.__ed*),
+/// frame-by-frame stepping, real starting-frame thumbnails on every clip card,
+/// Cut/Delete/Restore, and 120p–4K render export.
 class VideoClipEditorScreen extends StatefulWidget {
   final DownloadTaskItem task;
   final DownloadManager downloadManager;
@@ -43,6 +43,7 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
   String _statusText = '';
   double _totalDuration = 0;
   double _position = 0;
+  double _fps = 30.0;
   int _width = 0;
   int _height = 0;
   final List<ClipSegment> _clips = [];
@@ -72,6 +73,21 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
     return 'video/mp4';
   }
 
+  double _parseFps(String? raw) {
+    if (raw == null || raw.isEmpty) return 30.0;
+    if (raw.contains('/')) {
+      final parts = raw.split('/');
+      final numVal = double.tryParse(parts[0]) ?? 0;
+      final denVal = double.tryParse(parts[1]) ?? 1;
+      if (numVal > 0 && denVal > 0) {
+        final v = numVal / denVal;
+        if (v >= 10 && v <= 120) return v;
+      }
+    }
+    final single = double.tryParse(raw) ?? 30.0;
+    return (single >= 10 && single <= 120) ? single : 30.0;
+  }
+
   Future<void> _initEditor() async {
     final file = File(widget.task.outputPath);
     if (!await file.exists()) {
@@ -89,25 +105,29 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
       double dur = double.tryParse(info?.getDuration() ?? '') ?? 0;
       int w = 0;
       int h = 0;
+      double fps = 30.0;
       if (info != null) {
         for (final s in info.getStreams()) {
           if (s.getType() == 'video' && w == 0) {
             w = s.getWidth() ?? 0;
             h = s.getHeight() ?? 0;
+            fps = _parseFps(s.getAverageFrameRate() ?? s.getRealFrameRate());
           }
         }
       }
       if (dur <= 0) dur = widget.task.video.durationSeconds ?? 0;
       await _startLocalServer(file);
+      final firstThumb = await VideoClipRenderService.extractFrameThumbnail(file.path, 0.0);
       if (!mounted) return;
       setState(() {
         _loading = false;
         _totalDuration = dur;
         _width = w;
         _height = h;
+        _fps = fps;
         _clips
           ..clear()
-          ..add(ClipSegment(start: 0, end: dur > 0 ? dur : 1));
+          ..add(ClipSegment(start: 0, end: dur > 0 ? dur : 1, thumbnailPath: firstThumb));
       });
     } catch (e) {
       if (!mounted) return;
@@ -132,21 +152,15 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
           req.response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
           if (range != null && range.startsWith('bytes=')) {
             final parts = range.substring(6).split('-');
-            final start = (int.tryParse(parts[0]) ?? 0)
-                .clamp(0, fileLength > 0 ? fileLength - 1 : 0);
+            final start = (int.tryParse(parts[0]) ?? 0).clamp(0, fileLength > 0 ? fileLength - 1 : 0);
             final end = (parts.length > 1 && parts[1].isNotEmpty)
                 ? (int.tryParse(parts[1]) ?? fileLength - 1)
                 : fileLength - 1;
             final safeEnd = end.clamp(start, fileLength - 1);
             req.response.statusCode = HttpStatus.partialContent;
-            req.response.headers.set(
-              HttpHeaders.contentRangeHeader,
-              'bytes $start-$safeEnd/$fileLength',
-            );
+            req.response.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$safeEnd/$fileLength');
             req.response.headers.contentLength = (safeEnd - start) + 1;
-            await req.response
-                .addStream(file.openRead(start, safeEnd + 1))
-                .catchError((_) {});
+            await req.response.addStream(file.openRead(start, safeEnd + 1)).catchError((_) {});
           } else {
             req.response.statusCode = HttpStatus.ok;
             req.response.headers.contentLength = fileLength;
@@ -158,14 +172,19 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
             '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'
             '<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;display:flex;align-items:center;justify-content:center;}'
             'video{width:100%;height:100%;object-fit:contain;background:#000;}</style></head>'
-            '<body><video id="v" src="/video" playsinline preload="metadata"></video></body></html>',
+            '<body><video id="v" src="/video" playsinline preload="auto"></video>'
+            '<script>'
+            'const el=document.getElementById("v");'
+            'window.__edState=function(){return {t:el.currentTime||0,d:isFinite(el.duration)?el.duration:0,p:!el.paused&&!el.ended};};'
+            'window.__edToggle=function(){if(el.paused||el.ended){el.play().catch(function(){});return true;}else{el.pause();return false;}};'
+            'window.__edStop=function(){el.pause();el.currentTime=0;return {t:0,p:false};};'
+            'window.__edSeek=function(sec){var d=isFinite(el.duration)?el.duration:sec;el.currentTime=Math.max(0,Math.min(sec,d));return el.currentTime;};'
+            '</script></body></html>',
           );
         }
         await req.response.close().catchError((_) {});
       } catch (_) {
-        try {
-          await req.response.close();
-        } catch (_) {}
+        try { await req.response.close(); } catch (_) {}
       }
     }, onError: (_) {});
     _playerUrl = 'http://127.0.0.1:${server.port}/';
@@ -173,27 +192,24 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
 
   void _startPolling() {
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(milliseconds: 250), (_) async {
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 220), (_) async {
       final c = _playerController;
       if (!mounted || c == null) return;
       try {
-        final res = await c.evaluateJavascript(
-          source:
-              '(() => { const v = document.getElementById("v"); return v ? {t: v.currentTime || 0, d: isFinite(v.duration) ? v.duration : 0, p: !v.paused && !v.ended} : null; })()',
-        );
+        final res = await c.evaluateJavascript(source: 'window.__edState ? window.__edState() : null');
         if (!mounted || res is! Map) return;
         final t = (res['t'] as num?)?.toDouble() ?? 0;
         final d = (res['d'] as num?)?.toDouble() ?? 0;
         final p = res['p'] == true;
         final durChanged = _totalDuration <= 0 && d > 0;
-        if ((t - _position).abs() >= 0.08 || p != _isPlaying || durChanged) {
+        if ((t - _position).abs() >= 0.05 || p != _isPlaying || durChanged) {
           setState(() {
             _position = t;
             _isPlaying = p;
             if (durChanged) {
               _totalDuration = d;
               if (_clips.length == 1 && _clips.first.end <= 1) {
-                _clips[0] = ClipSegment(start: 0, end: d);
+                _clips[0] = ClipSegment(start: 0, end: d, thumbnailPath: _clips[0].thumbnailPath);
               }
             }
           });
@@ -209,25 +225,45 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
     setState(() => _position = target.toDouble());
     try {
       await _playerController?.evaluateJavascript(
-        source:
-            'const v = document.getElementById("v"); if (v) v.currentTime = ${target.toDouble()};',
+        source: 'window.__edSeek ? window.__edSeek(${target.toDouble()}) : 0',
       );
     } catch (_) {}
   }
 
   Future<void> _togglePlay() async {
     try {
+      final res = await _playerController?.evaluateJavascript(
+        source: 'window.__edToggle ? window.__edToggle() : false',
+      );
+      if (mounted && res is bool) setState(() => _isPlaying = res);
+    } catch (_) {}
+  }
+
+  Future<void> _stop() async {
+    try {
       await _playerController?.evaluateJavascript(
-        source:
-            'const v = document.getElementById("v"); if (v) { v.paused ? v.play() : v.pause(); }',
+        source: 'window.__edStop ? window.__edStop() : null',
       );
     } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _isPlaying = false;
+        _position = 0;
+      });
+    }
+  }
+
+  Future<void> _stepFrame(int dir) async {
+    final delta = (dir / _fps);
+    if (_isPlaying) {
+      await _togglePlay();
+    }
+    await _seekTo(_position + delta);
   }
 
   int _activeClipIndex() {
     for (int i = 0; i < _clips.length; i++) {
-      if (_position >= _clips[i].start - 0.05 &&
-          _position <= _clips[i].end + 0.05) {
+      if (_position >= _clips[i].start - 0.05 && _position <= _clips[i].end + 0.05) {
         return i;
       }
     }
@@ -257,38 +293,30 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
     }
   }
 
-  void _splitAtPlayhead() {
+  Future<void> _splitAtPlayhead() async {
     final t = _position;
-    final idx = _clips.indexWhere((c) => t > c.start + 0.3 && t < c.end - 0.3);
+    final idx = _clips.indexWhere((c) => t > c.start + 0.25 && t < c.end - 0.25);
     if (idx < 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Move playhead inside a clip (at least 0.3s from edge) to cut.'),
+          content: Text('Move playhead inside a clip (0.25s from edge) to cut.'),
           duration: Duration(seconds: 1),
         ),
       );
       return;
     }
     final target = _clips[idx];
+    final secondClip = ClipSegment(start: t, end: target.end, deleted: target.deleted);
     setState(() {
       _clips.replaceRange(idx, idx + 1, [
-        ClipSegment(start: target.start, end: t, deleted: target.deleted),
-        ClipSegment(start: t, end: target.end, deleted: target.deleted),
+        ClipSegment(start: target.start, end: t, deleted: target.deleted, thumbnailPath: target.thumbnailPath),
+        secondClip,
       ]);
       _renderedPath = null;
     });
-  }
-
-  String _fmt(double seconds) {
-    final clamped = seconds.clamp(0.0, double.infinity);
-    final totalSec = clamped.floor();
-    final tenths = ((clamped - totalSec) * 10).floor();
-    final h = totalSec ~/ 3600;
-    final m = (totalSec % 3600) ~/ 60;
-    final s = totalSec % 60;
-    final mm = m.toString().padLeft(2, '0');
-    final ss = s.toString().padLeft(2, '0');
-    return h > 0 ? '$h:$mm:$ss.$tenths' : '$mm:$ss.$tenths';
+    final thumb = await VideoClipRenderService.extractFrameThumbnail(widget.task.outputPath, t);
+    if (!mounted || thumb == null) return;
+    setState(() => secondClip.thumbnailPath = thumb);
   }
 
   Future<void> _showRenderSheet() async {
@@ -336,9 +364,7 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
                     child: FilledButton.icon(
                       onPressed: () => Navigator.pop(ctx, temp),
                       icon: const Icon(Icons.movie_creation_outlined),
-                      label: Text(
-                        'Render ${kept.length} Clip(s) as ${temp.label}',
-                      ),
+                      label: Text('Render ${kept.length} Clip(s) as ${temp.label}'),
                     ),
                   ),
                 ],
@@ -401,9 +427,7 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
         pageUrl: widget.task.video.pageUrl,
         streamType: StreamType.direct,
         mimeType: 'video/mp4',
-        durationSeconds: _clips
-            .where((c) => !c.deleted)
-            .fold<double>(0, (s, c) => s + c.duration),
+        durationSeconds: _clips.where((c) => !c.deleted).fold<double>(0, (s, c) => s + c.duration),
         width: _width > 0 ? _width : widget.task.video.width,
         height: _height > 0 ? _height : widget.task.video.height,
       ),
@@ -438,15 +462,11 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          widget.task.displayLabel,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        title: Text(widget.task.displayLabel, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           FilledButton.tonalIcon(
             onPressed: _rendering || _loading ? null : _showRenderSheet,
-            icon: const Icon(Icons.save_alt_rounded, size: 18),
+            icon: const Icon(Icons.save_alt_rounded, size: 17),
             label: const Text('Render'),
           ),
           const SizedBox(width: 8),
@@ -464,15 +484,9 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
                       width: double.infinity,
                       color: Colors.black,
                       child: _playerUrl == null
-                          ? Center(
-                              child: Text(
-                                _error ?? 'Unable to load preview.',
-                                style: const TextStyle(color: Colors.white70),
-                              ),
-                            )
+                          ? Center(child: Text(_error ?? 'Unable to load preview.', style: const TextStyle(color: Colors.white70)))
                           : InAppWebView(
-                              initialUrlRequest:
-                                  URLRequest(url: WebUri(_playerUrl!)),
+                              initialUrlRequest: URLRequest(url: WebUri(_playerUrl!)),
                               initialSettings: InAppWebViewSettings(
                                 javaScriptEnabled: true,
                                 mediaPlaybackRequiresUserGesture: false,
@@ -494,11 +508,13 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
                     totalClips: _clips.length,
                     onSeek: _seekTo,
                     onTogglePlay: _togglePlay,
+                    onStop: _stop,
+                    onStepFrame: _stepFrame,
                     onPrevClip: _jumpPrevClip,
                     onNextClip: _jumpNextClip,
                     onSplit: _splitAtPlayhead,
                   ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   ClipCardsStrip(
                     clips: _clips,
                     activeIndex: activeIdx,
@@ -508,37 +524,26 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
                   ),
                   if (_rendering || _error != null || _renderedPath != null)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                      padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
                       child: Column(
                         children: [
                           if (_rendering) ...[
                             const LinearProgressIndicator(),
                             const SizedBox(height: 4),
-                            Text(_statusText, style: const TextStyle(fontSize: 12)),
+                            Text(_statusText, style: const TextStyle(fontSize: 11.5)),
                           ] else if (_error != null)
-                            Text(
-                              _error!,
-                              style: const TextStyle(
-                                color: Colors.redAccent,
-                                fontSize: 12,
-                              ),
-                            )
+                            Text(_error!, style: const TextStyle(color: Colors.redAccent, fontSize: 11.5))
                           else if (_renderedPath != null)
                             Row(
                               children: [
-                                Icon(Icons.check_circle, color: cs.primary, size: 18),
+                                Icon(Icons.check_circle, color: cs.primary, size: 17),
                                 const SizedBox(width: 6),
                                 Expanded(
-                                  child: Text(
-                                    _statusText,
-                                    style: const TextStyle(fontSize: 12),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
+                                  child: Text(_statusText, style: const TextStyle(fontSize: 11.5), maxLines: 1, overflow: TextOverflow.ellipsis),
                                 ),
                                 TextButton.icon(
                                   onPressed: _playRendered,
-                                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                                  icon: const Icon(Icons.play_arrow_rounded, size: 17),
                                   label: const Text('Play'),
                                 ),
                               ],

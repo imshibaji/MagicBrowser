@@ -2,13 +2,6 @@ part of '../browser_screen.dart';
 
 extension _BrowserWebViewExt on _BrowserScreenState {
   Widget _buildTabContent(BrowserTabModel t, bool isDesktop) {
-    // On mobile, avoid holding heavy native WebView surfaces for idle background tabs.
-    if (!isDesktop && t != _activeTab && !t.isNewTab && !t.isVideoPlaying) {
-      return ColoredBox(
-        color: Theme.of(context).scaffoldBackgroundColor,
-        child: const SizedBox.expand(),
-      );
-    }
     if (t.isNewTab) {
       return NewTabPage(
         isIncognito: t.isIncognito,
@@ -34,14 +27,6 @@ extension _BrowserWebViewExt on _BrowserScreenState {
       initialUrlRequest: URLRequest(url: WebUri(t.url)),
       pullToRefreshController: _pullToRefreshController,
       initialUserScripts: UnmodifiableListView<UserScript>([
-        UserScript(
-          source: kVideoSnifferUserScript,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-        ),
-        UserScript(
-          source: BackgroundMediaJs.keepPlayingInBackgroundScript,
-          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
-        ),
         if (widget.settings.adBlockEnabled)
           UserScript(
             source: AdBlockerService.youtubeAdCleanupJs,
@@ -212,7 +197,16 @@ extension _BrowserWebViewExt on _BrowserScreenState {
           try {
             final curHost = Uri.parse(t.url).host.toLowerCase();
             final nextHost = Uri.parse(reqUrl).host.toLowerCase();
-            if (curHost.isNotEmpty &&
+            final isSearchEngine = curHost.contains('google.') ||
+                curHost.contains('search.brave.com') ||
+                curHost.contains('duckduckgo.com') ||
+                curHost.contains('bing.com') ||
+                curHost.contains('search.yahoo.com') ||
+                curHost.contains('startpage.com') ||
+                curHost.contains('ecosia.org') ||
+                curHost.contains('yandex.');
+            if (!isSearchEngine &&
+                curHost.isNotEmpty &&
                 nextHost.isNotEmpty &&
                 curHost != nextHost &&
                 !nextHost.endsWith('.$curHost') &&
@@ -275,37 +269,21 @@ extension _BrowserWebViewExt on _BrowserScreenState {
       },
       onLoadStop: (controller, url) async {
         _pullToRefreshController?.endRefreshing();
-        final hasSniffer = await controller.evaluateJavascript(
-          source: '!!window.__vidBrowserSnifferInstalled',
-        );
-        if (hasSniffer != true) {
-          await controller.evaluateJavascript(source: kVideoSnifferUserScript);
-        }
-        if (widget.settings.backgroundPlayEnabled) {
-          try {
-            await controller.evaluateJavascript(
-              source: 'window.__vbAllowBackgroundPlay = true;',
-            );
-          } catch (_) {}
-        }
         if (t.nightMode) {
           await controller.evaluateJavascript(
             source: BackgroundMediaJs.toggleNightModeScript,
           );
         }
-        try {
-          final hasCtx = await controller.evaluateJavascript(
-            source: '!!window.__vbContextMenuInstalled',
-          );
-          if (hasCtx != true) {
-            await controller.evaluateJavascript(source: kContextMenuUserScript);
-          }
-        } catch (_) {}
         if (widget.settings.adBlockEnabled || widget.settings.blockPopups) {
           try {
-            await controller.evaluateJavascript(
-              source: AdBlockerService.popupAndRedirectShieldJs,
+            final hasShield = await controller.evaluateJavascript(
+              source: '!!window.__vbPopupShieldInstalled',
             );
+            if (hasShield != true) {
+              await controller.evaluateJavascript(
+                source: AdBlockerService.popupAndRedirectShieldJs,
+              );
+            }
           } catch (_) {}
         }
         if (widget.settings.adBlockEnabled) {

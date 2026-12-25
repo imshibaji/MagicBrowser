@@ -10,9 +10,8 @@ import '../services/download_manager.dart';
 import 'video_clip_editor_screen.dart';
 
 /// Cross-platform built-in video player for downloaded files.
-/// Serves the local file over a temporary loopback HTTP server with full
-/// HTTP Range (206 Partial Content) support so seeking works smoothly across
-/// Android, iOS, Windows, macOS, and Linux without extra native plugins.
+/// Compact single-line controls + safe manual rotate/fullscreen toggle
+/// (strictly for downloaded videos, never affecting browser WebView).
 class LocalVideoPlayerScreen extends StatefulWidget {
   final DownloadTaskItem task;
   final DownloadManager downloadManager;
@@ -40,6 +39,7 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
   double _positionSeconds = 0;
   double _durationSeconds = 0;
   bool _isDisposed = false;
+  bool _isRotatedFullscreen = false;
   int _webViewGeneration = 0;
 
   String _mimeForPath(String path) {
@@ -57,15 +57,32 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
     _startLocalServer();
   }
 
-  @override
-  void didChangeMetrics() {
-    super.didChangeMetrics();
-    // Keep WebView widget tree stable during native orientation transitions.
+  Future<void> _setOrientationSafe(bool landscape) async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+    try {
+      if (landscape) {
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+        await SystemChrome.setPreferredOrientations(const [
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
+      } else {
+        await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+        await SystemChrome.setPreferredOrientations(const [
+          DeviceOrientation.portraitUp,
+          DeviceOrientation.portraitDown,
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
+      }
+    } catch (_) {}
   }
 
-
-
-
+  Future<void> _toggleRotateFullscreen() async {
+    final next = !_isRotatedFullscreen;
+    setState(() => _isRotatedFullscreen = next);
+    await _setOrientationSafe(next);
+  }
 
   Future<void> _startLocalServer() async {
     try {
@@ -84,13 +101,10 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
         (HttpRequest request) async {
           try {
             if (request.uri.path == '/video') {
-              final rangeHeader =
-                  request.headers.value(HttpHeaders.rangeHeader);
+              final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
               request.response.headers.set(HttpHeaders.contentTypeHeader, mime);
-              request.response.headers
-                  .set(HttpHeaders.acceptRangesHeader, 'bytes');
-              request.response.headers
-                  .set(HttpHeaders.cacheControlHeader, 'no-store');
+              request.response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+              request.response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
 
               if (rangeHeader != null && rangeHeader.startsWith('bytes=')) {
                 final parts = rangeHeader.substring(6).split('-');
@@ -100,23 +114,19 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
                     ? (int.tryParse(parts[1]) ?? fileLength - 1)
                     : fileLength - 1;
                 final safeEnd = end.clamp(start, fileLength - 1);
-                final chunkLen = (safeEnd - start) + 1;
-
                 request.response.statusCode = HttpStatus.partialContent;
                 request.response.headers.set(
                   HttpHeaders.contentRangeHeader,
                   'bytes $start-$safeEnd/$fileLength',
                 );
-                request.response.headers.contentLength = chunkLen;
+                request.response.headers.contentLength = (safeEnd - start) + 1;
                 await request.response
                     .addStream(file.openRead(start, safeEnd + 1))
                     .catchError((_) {});
               } else {
                 request.response.statusCode = HttpStatus.ok;
                 request.response.headers.contentLength = fileLength;
-                await request.response
-                    .addStream(file.openRead())
-                    .catchError((_) {});
+                await request.response.addStream(file.openRead()).catchError((_) {});
               }
             } else {
               request.response.headers.contentType = ContentType.html;
@@ -133,24 +143,26 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
 </head>
 <body>
   <video id="player" src="/video" controls autoplay playsinline preload="metadata"></video>
+  <script>
+    const el = document.getElementById('player');
+    window.__lpState = function() { return { t: el.currentTime || 0, d: isFinite(el.duration) ? el.duration : 0 }; };
+    window.__lpSeek = function(s) { var d = isFinite(el.duration) ? el.duration : s; el.currentTime = Math.max(0, Math.min(s, d)); };
+    window.__lpSpeed = function(r) { el.playbackRate = r; };
+  </script>
 </body>
 </html>
 ''');
             }
             await request.response.close().catchError((_) {});
           } catch (_) {
-            try {
-              await request.response.close();
-            } catch (_) {}
+            try { await request.response.close(); } catch (_) {}
           }
         },
         onError: (_) {},
       );
 
       if (!mounted) return;
-      setState(() {
-        _playerUrl = 'http://127.0.0.1:${server.port}/';
-      });
+      setState(() => _playerUrl = 'http://127.0.0.1:${server.port}/');
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = 'Could not start player: $e');
@@ -159,26 +171,22 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
 
   void _startPositionPolling() {
     _positionTimer?.cancel();
-    _positionTimer = Timer.periodic(const Duration(milliseconds: 600), (_) async {
+    _positionTimer = Timer.periodic(const Duration(milliseconds: 550), (_) async {
       if (_isDisposed || !mounted || _controller == null) return;
       try {
         final result = await _controller?.evaluateJavascript(
-          source:
-              '(() => { const v = document.getElementById("player"); return v ? {t: v.currentTime || 0, d: isFinite(v.duration) ? v.duration : 0} : null; })()',
+          source: 'window.__lpState ? window.__lpState() : null',
         );
         if (!mounted || _isDisposed || result is! Map) return;
         final t = (result['t'] as num?)?.toDouble() ?? 0;
         final d = (result['d'] as num?)?.toDouble() ?? 0;
-        if ((t - _positionSeconds).abs() >= 0.4 ||
-            (d - _durationSeconds).abs() >= 0.5) {
+        if ((t - _positionSeconds).abs() >= 0.4 || (d - _durationSeconds).abs() >= 0.5) {
           setState(() {
             _positionSeconds = t;
             _durationSeconds = d;
           });
         }
-      } catch (_) {
-        // Safe no-op during surface recreation / orientation change.
-      }
+      } catch (_) {}
     });
   }
 
@@ -189,8 +197,16 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
     setState(() => _positionSeconds = target.toDouble());
     try {
       await _controller?.evaluateJavascript(
-        source:
-            'const v = document.getElementById("player"); if (v) v.currentTime = ${target.toDouble()};',
+        source: 'window.__lpSeek ? window.__lpSeek(${target.toDouble()}) : null',
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _setSpeed(double rate) async {
+    setState(() => _playbackRate = rate);
+    try {
+      await _controller?.evaluateJavascript(
+        source: 'window.__lpSpeed ? window.__lpSpeed($rate) : null',
       );
     } catch (_) {}
   }
@@ -203,16 +219,6 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
     final mm = m.toString().padLeft(2, '0');
     final ss = s.toString().padLeft(2, '0');
     return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
-  }
-
-  Future<void> _setSpeed(double rate) async {
-    setState(() => _playbackRate = rate);
-    try {
-      await _controller?.evaluateJavascript(
-        source:
-            'const v = document.getElementById("player"); if (v) v.playbackRate = $rate;',
-      );
-    } catch (_) {}
   }
 
   Future<void> _recoverFromRendererCrash() async {
@@ -230,6 +236,9 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
     _positionTimer?.cancel();
     _controller = null;
     _server?.close(force: true);
+    if (_isRotatedFullscreen) {
+      _setOrientationSafe(false);
+    }
     super.dispose();
   }
 
@@ -237,236 +246,240 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
   Widget build(BuildContext context) {
     final task = widget.task;
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      resizeToAvoidBottomInset: false,
-      appBar: AppBar(
-              backgroundColor: const Color(0xFF111216),
-              foregroundColor: Colors.white,
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    task.displayLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
+    return PopScope(
+      canPop: !_isRotatedFullscreen,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isRotatedFullscreen) {
+          _toggleRotateFullscreen();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        resizeToAvoidBottomInset: false,
+        appBar: _isRotatedFullscreen
+            ? null
+            : AppBar(
+                toolbarHeight: 46,
+                backgroundColor: const Color(0xFF111216),
+                foregroundColor: Colors.white,
+                title: Text(
+                  task.displayLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                ),
+                actions: [
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Trim & cut video',
+                    icon: const Icon(Icons.content_cut_rounded, size: 19),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => VideoClipEditorScreen(
+                            task: task,
+                            downloadManager: widget.downloadManager,
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                  Text(
-                    '${task.sizeSummary} • ${task.video.typeBadge}',
-                    style: const TextStyle(fontSize: 11, color: Colors.white70),
+                  PopupMenuButton<double>(
+                    tooltip: 'Playback speed',
+                    initialValue: _playbackRate,
+                    onSelected: _setSpeed,
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 0.5, child: Text('0.5×')),
+                      PopupMenuItem(value: 0.75, child: Text('0.75×')),
+                      PopupMenuItem(value: 1.0, child: Text('1.0×')),
+                      PopupMenuItem(value: 1.25, child: Text('1.25×')),
+                      PopupMenuItem(value: 1.5, child: Text('1.5×')),
+                      PopupMenuItem(value: 2.0, child: Text('2.0×')),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Center(
+                        child: Text(
+                          '${_playbackRate}×',
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
-              actions: [
-                IconButton(
-                  tooltip: 'Trim & cut video',
-                  icon: const Icon(Icons.content_cut_rounded),
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => VideoClipEditorScreen(
-                          task: task,
-                          downloadManager: widget.downloadManager,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-                PopupMenuButton<double>(
-                  tooltip: 'Playback speed',
-                  initialValue: _playbackRate,
-                  onSelected: _setSpeed,
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 0.5, child: Text('0.5×')),
-                    PopupMenuItem(value: 0.75, child: Text('0.75×')),
-                    PopupMenuItem(value: 1.0, child: Text('1.0× (Normal)')),
-                    PopupMenuItem(value: 1.25, child: Text('1.25×')),
-                    PopupMenuItem(value: 1.5, child: Text('1.5×')),
-                    PopupMenuItem(value: 2.0, child: Text('2.0×')),
-                  ],
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Center(
-                      child: Text(
-                        '${_playbackRate}×',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-      body: Column(
-        children: [
-          Expanded(
-            child: ColoredBox(
-              color: Colors.black,
-              child: _error != null
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          _error!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: Colors.redAccent),
-                        ),
-                      ),
-                    )
-                  : _playerUrl == null
-                      ? const Center(child: CircularProgressIndicator())
-                      : Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            RepaintBoundary(
-                              child: InAppWebView(
-                                key: ValueKey('local_player_$_webViewGeneration'),
-                                initialUrlRequest:
-                                    URLRequest(url: WebUri(_playerUrl!)),
-                                initialSettings: InAppWebViewSettings(
-                                  javaScriptEnabled: true,
-                                  mediaPlaybackRequiresUserGesture: false,
-                                  allowsInlineMediaPlayback: true,
-                                  useHybridComposition: false,
-                                  transparentBackground: false,
-                                  disableContextMenu: true,
-                                  allowsBackForwardNavigationGestures: false,
-                                  supportZoom: false,
-                                ),
-                                onWebViewCreated: (c) {
-                                  _controller = c;
-                                  _startPositionPolling();
-                                },
-                                onLoadStop: (c, _) async {
-                                  if (_positionSeconds > 1.0) {
-                                    await _seekTo(_positionSeconds);
-                                  }
-                                },
-                                onRenderProcessGone: (c, _) async {
-                                  await _recoverFromRendererCrash();
-                                },
-                              ),
-                            ),
-
-                          ],
-                        ),
-            ),
-          ),
-          Container(
-              color: const Color(0xFF14151A),
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-              child: SafeArea(
-                top: false,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Saved: ${task.outputPath}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          const TextStyle(fontSize: 11, color: Colors.white54),
-                    ),
-                    if (_durationSeconds > 0) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          IconButton(
-                            tooltip: 'Back 10 seconds',
-                            icon: const Icon(
-                              Icons.replay_10,
-                              color: Colors.white,
-                              size: 26,
-                            ),
-                            onPressed: () => _seekTo(_positionSeconds - 10),
+        body: Column(
+          children: [
+            Expanded(
+              child: ColoredBox(
+                color: Colors.black,
+                child: _error != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            _error!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.redAccent),
                           ),
+                        ),
+                      )
+                    : _playerUrl == null
+                        ? const Center(child: CircularProgressIndicator())
+                        : Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              RepaintBoundary(
+                                child: InAppWebView(
+                                  key: ValueKey('local_player_$_webViewGeneration'),
+                                  initialUrlRequest: URLRequest(url: WebUri(_playerUrl!)),
+                                  initialSettings: InAppWebViewSettings(
+                                    javaScriptEnabled: true,
+                                    mediaPlaybackRequiresUserGesture: false,
+                                    allowsInlineMediaPlayback: true,
+                                    useHybridComposition: false,
+                                    transparentBackground: false,
+                                    disableContextMenu: true,
+                                    allowsBackForwardNavigationGestures: false,
+                                    supportZoom: false,
+                                  ),
+                                  onWebViewCreated: (c) {
+                                    _controller = c;
+                                    _startPositionPolling();
+                                  },
+                                  onLoadStop: (c, _) async {
+                                    if (_positionSeconds > 1.0) {
+                                      await _seekTo(_positionSeconds);
+                                    }
+                                  },
+                                  onRenderProcessGone: (c, _) async {
+                                    await _recoverFromRendererCrash();
+                                  },
+                                ),
+                              ),
+                              if (_isRotatedFullscreen)
+                                Positioned(
+                                  top: 10,
+                                  right: 12,
+                                  child: SafeArea(
+                                    child: IconButton.filledTonal(
+                                      style: IconButton.styleFrom(
+                                        backgroundColor: Colors.black54,
+                                        foregroundColor: Colors.white,
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: 'Exit rotated fullscreen',
+                                      icon: const Icon(Icons.screen_rotation_rounded, size: 18),
+                                      onPressed: _toggleRotateFullscreen,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+              ),
+            ),
+            if (!_isRotatedFullscreen)
+              Container(
+                color: const Color(0xFF14151A),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: SafeArea(
+                  top: false,
+                  child: SizedBox(
+                    height: 38,
+                    child: Row(
+                      children: [
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                          tooltip: 'Back 10s',
+                          icon: const Icon(Icons.replay_10, color: Colors.white, size: 18),
+                          onPressed: () => _seekTo(_positionSeconds - 10),
+                        ),
+                        if (_durationSeconds > 0) ...[
                           Text(
                             _formatTime(_positionSeconds),
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
+                            style: const TextStyle(color: Colors.white70, fontSize: 10),
                           ),
                           Expanded(
-                            child: Slider(
-                              value: _positionSeconds
-                                  .clamp(0.0, _durationSeconds)
-                                  .toDouble(),
-                              max: _durationSeconds,
-                              onChanged: (v) =>
-                                  setState(() => _positionSeconds = v),
-                              onChangeEnd: _seekTo,
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 2.5,
+                                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                                overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                              ),
+                              child: Slider(
+                                value: _positionSeconds.clamp(0.0, _durationSeconds).toDouble(),
+                                max: _durationSeconds,
+                                onChanged: (v) => setState(() => _positionSeconds = v),
+                                onChangeEnd: _seekTo,
+                              ),
                             ),
                           ),
                           Text(
                             _formatTime(_durationSeconds),
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 12,
-                            ),
+                            style: const TextStyle(color: Colors.white70, fontSize: 10),
                           ),
-                          IconButton(
-                            tooltip: 'Forward 10 seconds',
-                            icon: const Icon(
-                              Icons.forward_10,
-                              color: Colors.white,
-                              size: 26,
-                            ),
-                            onPressed: () => _seekTo(_positionSeconds + 10),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FilledButton.tonalIcon(
-                          onPressed: () async {
-                            final msg = await widget.downloadManager
-                                .shareOrReveal(task);
-                            if (!context.mounted || msg == null) return;
-                            ScaffoldMessenger.of(context)
-                                .showSnackBar(SnackBar(content: Text(msg)));
-                          },
-                          icon: const Icon(Icons.share, size: 18),
-                          label: const Text('Share / Folder'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            final err = await widget.downloadManager
-                                .saveToGallery(task);
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  err ?? 'Saved to Gallery (Magic Browser)',
-                                ),
-                              ),
-                            );
-                          },
-                          icon: Icon(task.savedToGallery ? Icons.check_circle : Icons.photo_library_outlined, size: 18, color: Colors.white),
-                          label: Text(task.savedToGallery ? 'Saved' : 'Gallery', style: const TextStyle(color: Colors.white)),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: () { Navigator.pop(context); widget.onConvertRequested(); },
-                          icon: const Icon(Icons.high_quality_outlined, size: 18, color: Colors.white),
-                          label: const Text('Convert', style: TextStyle(color: Colors.white)),
+                        ] else
+                          const Spacer(),
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                          tooltip: 'Forward 10s',
+                          icon: const Icon(Icons.forward_10, color: Colors.white, size: 18),
+                          onPressed: () => _seekTo(_positionSeconds + 10),
                         ),
                         IconButton(
-                          tooltip: 'Copy file path',
-                          icon: const Icon(Icons.copy_rounded, size: 18, color: Colors.white70),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                          tooltip: 'Rotate fullscreen',
+                          icon: const Icon(Icons.screen_rotation_rounded, color: Colors.white, size: 17),
+                          onPressed: _toggleRotateFullscreen,
+                        ),
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                          tooltip: 'Share / Folder',
+                          icon: const Icon(Icons.share_rounded, color: Colors.white70, size: 17),
                           onPressed: () async {
-                            await Clipboard.setData(
-                              ClipboardData(text: task.outputPath),
+                            final msg = await widget.downloadManager.shareOrReveal(task);
+                            if (!context.mounted || msg == null) return;
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                          },
+                        ),
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                          tooltip: task.savedToGallery ? 'Saved to Gallery' : 'Save to Gallery',
+                          icon: Icon(
+                            task.savedToGallery ? Icons.check_circle_rounded : Icons.photo_library_outlined,
+                            size: 17,
+                            color: Colors.white70,
+                          ),
+                          onPressed: () async {
+                            final err = await widget.downloadManager.saveToGallery(task);
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(err ?? 'Saved to Gallery (Magic Browser)')),
                             );
+                          },
+                        ),
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                          tooltip: 'Convert',
+                          icon: const Icon(Icons.tune_rounded, color: Colors.white70, size: 17),
+                          onPressed: () {
+                            Navigator.pop(context);
+                            widget.onConvertRequested();
+                          },
+                        ),
+                        IconButton(
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                          tooltip: 'Copy path',
+                          icon: const Icon(Icons.copy_rounded, color: Colors.white70, size: 16),
+                          onPressed: () async {
+                            await Clipboard.setData(ClipboardData(text: task.outputPath));
                             if (!context.mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(content: Text('File path copied')),
@@ -475,11 +488,11 @@ class _LocalVideoPlayerScreenState extends State<LocalVideoPlayerScreen>
                         ),
                       ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -29,7 +29,8 @@ void main() {
       expect(kVideoSnifferUserScript, contains('mp3'));
       expect(kVideoSnifferUserScript, contains('og:image'));
       expect(kVideoSnifferUserScript, contains('twitter:image'));
-      expect(kVideoSnifferUserScript, contains('MutationObserver'));
+      expect(kVideoSnifferUserScript, contains('__vidBrowserScanNow'));
+      expect(kVideoSnifferUserScript, contains('scoreVideo'));
       expect(kVideoSnifferUserScript, contains('onDrmDetected'));
     });
   });
