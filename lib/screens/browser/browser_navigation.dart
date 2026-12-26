@@ -28,14 +28,14 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       incognito: isIncognito,
       cacheEnabled: !isIncognito,
       clearCache: isIncognito,
-      cacheMode: isIncognito ? CacheMode.LOAD_NO_CACHE : CacheMode.LOAD_DEFAULT,
+      cacheMode:
+          isIncognito ? CacheMode.LOAD_NO_CACHE : CacheMode.LOAD_DEFAULT,
       domStorageEnabled: !isIncognito,
       databaseEnabled: !isIncognito,
       thirdPartyCookiesEnabled: !isIncognito,
       saveFormData: !isIncognito,
-      userAgent: _desktopMode
-          ? AppMeta.userAgentDesktop
-          : AppMeta.userAgentMobile,
+      userAgent:
+          _desktopMode ? AppMeta.userAgentDesktop : AppMeta.userAgentMobile,
       preferredContentMode: _desktopMode
           ? UserPreferredContentMode.DESKTOP
           : UserPreferredContentMode.MOBILE,
@@ -43,9 +43,8 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       javaScriptCanOpenWindowsAutomatically: !settings.blockPopups,
       supportMultipleWindows: true,
       isInspectable: false,
-      contentBlockers: settings.adBlockEnabled
-          ? AdBlockerService.buildContentBlockers()
-          : [],
+      contentBlockers:
+          settings.adBlockEnabled ? AdBlockerService.buildContentBlockers() : [],
     );
   }
 
@@ -62,16 +61,25 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       if (i == _activeTabIndex) {
         activeNormalIndex = normalTabs.length;
       }
-      normalTabs.add(SavedTabItem(id: t.id, url: t.url, title: t.title));
+      normalTabs.add(
+        SavedTabItem(
+          id: t.id,
+          url: t.url,
+          title: t.title,
+        ),
+      );
     }
     if (normalTabs.isEmpty) {
-      await _storage.saveOpenTabs([
-        SavedTabItem(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          url: kNewTabUrl,
-          title: 'New tab',
-        ),
-      ], 0);
+      await _storage.saveOpenTabs(
+        [
+          SavedTabItem(
+            id: DateTime.now().microsecondsSinceEpoch.toString(),
+            url: kNewTabUrl,
+            title: 'New tab',
+          ),
+        ],
+        0,
+      );
       return;
     }
     await _storage.saveOpenTabs(
@@ -239,8 +247,8 @@ extension _BrowserNavigationExt on _BrowserScreenState {
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       final normalized =
           widget.settings.httpsOnly && trimmed.startsWith('http://')
-          ? trimmed.replaceFirst('http://', 'https://')
-          : trimmed;
+              ? trimmed.replaceFirst('http://', 'https://')
+              : trimmed;
       target = Uri.parse(normalized);
     } else if (!trimmed.contains(' ') && trimmed.contains('.')) {
       target = Uri.parse('https://$trimmed');
@@ -271,6 +279,7 @@ extension _BrowserNavigationExt on _BrowserScreenState {
     );
     FocusScope.of(context).unfocus();
   }
+
 
   Future<void> _toggleReaderMode() async {
     final res = await _activeTab.controller?.evaluateJavascript(
@@ -391,13 +400,13 @@ extension _BrowserNavigationExt on _BrowserScreenState {
     );
   }
 
+
   Future<void> _probeContentLengthIfMissing(
     BrowserTabModel tab,
     DetectedVideo video,
   ) async {
     if (video.streamType != StreamType.direct) return;
-    if (video.contentLengthBytes != null && video.contentLengthBytes! > 0)
-      return;
+    if (video.contentLengthBytes != null && video.contentLengthBytes! > 0) return;
     try {
       final res = await _probeDio.head<void>(
         video.url,
@@ -438,12 +447,8 @@ extension _BrowserNavigationExt on _BrowserScreenState {
   bool _isYouTubeUrl(String url) {
     try {
       final h = Uri.parse(url).host.toLowerCase();
-      return h == 'youtube.com' ||
-          h.endsWith('.youtube.com') ||
-          h == 'youtu.be';
-    } catch (_) {
-      return false;
-    }
+      return h == 'youtube.com' || h.endsWith('.youtube.com') || h == 'youtu.be';
+    } catch (_) { return false; }
   }
 
   Future<void> _registerDetectedVideo(
@@ -459,14 +464,10 @@ extension _BrowserNavigationExt on _BrowserScreenState {
     final incomingH = (data['height'] as num?)?.toInt();
     final incomingDur = (data['duration'] as num?)?.toDouble();
     final lowerUrl = url.toLowerCase();
-    final isAudioMime = (data['mimeType']?.toString().toLowerCase() ?? '')
-        .startsWith('audio/');
+    final isAudioMime = (data['mimeType']?.toString().toLowerCase() ?? '').startsWith('audio/');
     if (!isAudioMime) {
       if (incomingDur != null && incomingDur > 0 && incomingDur < 10) return;
-      if (RegExp(
-        r'(thumb|thumbnail|thumbs|preview|previews|sprite|hover|teaser)',
-      ).hasMatch(lowerUrl))
-        return;
+      if (RegExp(r'(thumb|thumbnail|thumbs|preview|previews|sprite|hover|teaser)').hasMatch(lowerUrl)) return;
     }
     final incomingPoster = data['poster']?.toString().trim();
     final incomingLen = data['contentLength']?.toString().trim();
@@ -479,29 +480,13 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       final hasNewH = (incomingH ?? 0) > 0 && (existing.height ?? 0) == 0;
       final hasNewDur =
           (incomingDur ?? 0) > 0 && (existing.durationSeconds ?? 0) <= 0;
-      final hasNewPoster =
-          (incomingPoster?.isNotEmpty ?? false) &&
-          (existing.posterUrl?.isEmpty ?? true);
-      final hasNewLen =
-          (incomingLen?.isNotEmpty ?? false) &&
-          (existing.contentLength?.isEmpty ?? true);
-      final hasBetterTitle =
-          (incomingTitle?.isNotEmpty ?? false) &&
-          incomingTitle != 'Web Video' &&
-          incomingTitle != 'Web Audio' &&
-          (existing.title.isEmpty ||
-              existing.title == 'Web Video' ||
-              existing.title == 'Web Audio');
-      if (!hasNewW &&
-          !hasNewH &&
-          !hasNewDur &&
-          !hasNewPoster &&
-          !hasNewLen &&
-          !hasBetterTitle)
-        return;
+      final hasNewPoster = (incomingPoster?.isNotEmpty ?? false) && (existing.posterUrl?.isEmpty ?? true);
+      final hasNewLen = (incomingLen?.isNotEmpty ?? false) && (existing.contentLength?.isEmpty ?? true);
+      final hasBetterTitle = (incomingTitle?.isNotEmpty ?? false) && incomingTitle != 'Web Video' && incomingTitle != 'Web Audio' && (existing.title.isEmpty || existing.title == 'Web Video' || existing.title == 'Web Audio');
+      if (!hasNewW && !hasNewH && !hasNewDur && !hasNewPoster && !hasNewLen && !hasBetterTitle) return;
       final merged = DetectedVideo(
         url: existing.url,
-        title: hasBetterTitle ? incomingTitle! : existing.title,
+        title: hasBetterTitle ? incomingTitle : existing.title,
         pageUrl: existing.pageUrl,
         streamType: existing.streamType,
         mimeType: (incomingMime != null && incomingMime.isNotEmpty)
@@ -509,9 +494,8 @@ extension _BrowserNavigationExt on _BrowserScreenState {
             : existing.mimeType,
         width: (incomingW ?? 0) > 0 ? incomingW : existing.width,
         height: (incomingH ?? 0) > 0 ? incomingH : existing.height,
-        durationSeconds: (incomingDur ?? 0) > 0
-            ? incomingDur
-            : existing.durationSeconds,
+        durationSeconds:
+            (incomingDur ?? 0) > 0 ? incomingDur : existing.durationSeconds,
         posterUrl: hasNewPoster ? incomingPoster : existing.posterUrl,
         contentLength: hasNewLen ? incomingLen : existing.contentLength,
         headers: existing.headers,
@@ -530,24 +514,21 @@ extension _BrowserNavigationExt on _BrowserScreenState {
 
     final cookieMap = <String, String>{};
     try {
-      final videoCookies = await CookieManager.instance().getCookies(
-        url: WebUri(url),
-      );
+      final videoCookies =
+          await CookieManager.instance().getCookies(url: WebUri(url));
       for (final c in videoCookies) {
         cookieMap[c.name] = c.value;
       }
       if (tab.url.startsWith('http')) {
-        final pageCookies = await CookieManager.instance().getCookies(
-          url: WebUri(tab.url),
-        );
+        final pageCookies =
+            await CookieManager.instance().getCookies(url: WebUri(tab.url));
         for (final c in pageCookies) {
           cookieMap.putIfAbsent(c.name, () => c.value);
         }
       }
     } catch (_) {}
-    final cookieHeader = cookieMap.entries
-        .map((e) => '${e.key}=${e.value}')
-        .join('; ');
+    final cookieHeader =
+        cookieMap.entries.map((e) => '${e.key}=${e.value}').join('; ');
 
     String origin = '';
     try {
@@ -558,9 +539,8 @@ extension _BrowserNavigationExt on _BrowserScreenState {
     } catch (_) {}
 
     final headers = <String, String>{
-      'User-Agent': _desktopMode
-          ? AppMeta.userAgentDesktop
-          : AppMeta.userAgentMobile,
+      'User-Agent':
+          _desktopMode ? AppMeta.userAgentDesktop : AppMeta.userAgentMobile,
       if (tab.url.startsWith('http')) 'Referer': tab.url,
       if (origin.isNotEmpty) 'Origin': origin,
       if (cookieHeader.isNotEmpty) 'Cookie': cookieHeader,
@@ -587,15 +567,9 @@ extension _BrowserNavigationExt on _BrowserScreenState {
 
     if (!mounted) return;
     _rebuild(() {
-      double score(DetectedVideo v) =>
-          (v.durationSeconds ?? 0) * 10 +
-          ((v.width ?? 0) * (v.height ?? 0)) / 10000;
-      if (forceReplace ||
-          tab.detectedVideos.isEmpty ||
-          score(video) >= score(tab.detectedVideos.values.first)) {
-        tab.detectedVideos
-          ..clear()
-          ..[url] = video;
+      double score(DetectedVideo v) => (v.durationSeconds ?? 0) * 10 + ((v.width ?? 0) * (v.height ?? 0)) / 10000;
+      if (forceReplace || tab.detectedVideos.isEmpty || score(video) >= score(tab.detectedVideos.values.first)) {
+        tab.detectedVideos..clear()..[url] = video;
       }
     });
     if (video.streamType == StreamType.direct &&
@@ -603,4 +577,5 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       unawaited(_probeContentLengthIfMissing(tab, video));
     }
   }
+
 }

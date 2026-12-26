@@ -8,9 +8,9 @@ void main() {
       expect(AppMeta.appName, 'Magic Browser');
       expect(AppMeta.packageName, 'com.shibaji.magic');
       expect(AppMeta.githubRepo, 'imshibaji/MagicBrowser');
-      expect(AppMeta.version, '1.0.77');
-      expect(AppMeta.buildNumber, 78);
-      expect(AppMeta.fullVersion, 'v1.0.77+78');
+      expect(AppMeta.version, '1.0.78');
+      expect(AppMeta.buildNumber, 79);
+      expect(AppMeta.fullVersion, 'v1.0.78+79');
       expect(AppMeta.homeUrl, startsWith('https://'));
       expect(AppMeta.userAgentMobile, isNotEmpty);
     });
@@ -18,11 +18,11 @@ void main() {
 
   group('AutoUpdateService', () {
     test('semantic version comparison works across major, minor, patch', () {
-      expect(AutoUpdateService.isNewerVersion('1.0.39', 'v1.0.77'), isTrue);
-      expect(AutoUpdateService.isNewerVersion('1.0.77', '1.1.0'), isTrue);
-      expect(AutoUpdateService.isNewerVersion('1.0.77', '2.0.0'), isTrue);
-      expect(AutoUpdateService.isNewerVersion('1.0.77', '1.0.77'), isFalse);
-      expect(AutoUpdateService.isNewerVersion('1.0.77', '1.0.38'), isFalse);
+      expect(AutoUpdateService.isNewerVersion('1.0.39', 'v1.0.78'), isTrue);
+      expect(AutoUpdateService.isNewerVersion('1.0.78', '1.1.0'), isTrue);
+      expect(AutoUpdateService.isNewerVersion('1.0.78', '2.0.0'), isTrue);
+      expect(AutoUpdateService.isNewerVersion('1.0.78', '1.0.78'), isFalse);
+      expect(AutoUpdateService.isNewerVersion('1.0.78', '1.0.38'), isFalse);
     });
 
     test('formatFriendlyError returns readable non-empty message', () {
@@ -34,16 +34,16 @@ void main() {
 
     test('UpdateInfo stores metadata cleanly', () {
       const info = UpdateInfo(
-        latestVersion: '1.0.77',
-        tagName: 'v1.0.77',
+        latestVersion: '1.0.78',
+        tagName: 'v1.0.78',
         releaseNotes: 'Performance improvements',
         releasePageUrl: 'https://github.com/imshibaji/MagicBrowser/releases',
         assetName: 'MagicBrowser-Android-v1.0.42-arm64-v8a.apk',
         assetDownloadUrl: 'https://example.com/app.apk',
         assetSizeBytes: 25 * 1024 * 1024,
       );
-      expect(info.latestVersion, '1.0.77');
-      expect(info.tagName, 'v1.0.77');
+      expect(info.latestVersion, '1.0.78');
+      expect(info.tagName, 'v1.0.78');
       expect(info.assetName, endsWith('.apk'));
       expect(info.assetSizeBytes, greaterThan(0));
     });

@@ -287,21 +287,11 @@ class AdBlockerService {
   (function() {
     try {
       window.__vbIsTabActive = false;
-      const isYt = (window.location.hostname || '').toLowerCase().includes('youtube.com');
       const els = document.querySelectorAll('video, audio');
       for (let i = 0; i < els.length; i++) {
         const el = els[i];
         try {
           if (!el.paused && !el.ended) el.pause();
-          if (isYt) continue;
-          if (el.dataset.vbOrigPreload === undefined) {
-            el.dataset.vbOrigPreload = el.getAttribute('preload') || 'metadata';
-          }
-          el.setAttribute('preload', 'none');
-          if (el.dataset.vbWasMuted === undefined) {
-            el.dataset.vbWasMuted = el.muted ? '1' : '0';
-          }
-          el.muted = true;
         } catch (e) {}
       }
     } catch (e) {}
@@ -372,11 +362,21 @@ class AdBlockerService {
         const vw = window.innerWidth || 0;
         const vh = window.innerHeight || 0;
         if (vw < 200 || vh < 200) return;
-        const candidates = document.querySelectorAll('div, a, span');
-        const maxCheck = Math.min(candidates.length, 300);
+        const candidates = document.querySelectorAll('a[href], div[onclick], span[onclick]');
+        const maxCheck = Math.min(candidates.length, 200);
         for (let i = 0; i < maxCheck; i++) {
           const el = candidates[i];
           if (el.querySelector && el.querySelector('video, audio, input, textarea')) continue;
+          const href = (el.getAttribute && el.getAttribute('href')) || '';
+          const isAdAnchor = href && adHostRe.test(href);
+          let isCrossOriginAnchor = false;
+          if (href && /^https?:\/\//i.test(href)) {
+            try {
+              const targetOrigin = new URL(href, window.location.href).origin;
+              isCrossOriginAnchor = targetOrigin !== window.location.origin;
+            } catch (e) {}
+          }
+          if (!isAdAnchor && !isCrossOriginAnchor) continue;
           const st = window.getComputedStyle(el);
           if (st.position !== 'fixed' && st.position !== 'absolute') continue;
           const z = parseInt(st.zIndex || '0', 10);

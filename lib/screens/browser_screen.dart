@@ -202,6 +202,11 @@ class _BrowserScreenState extends State<BrowserScreen>
     }
     if (state == AppLifecycleState.resumed) {
       BackgroundMediaService.stop();
+      final ctrl = _activeTab.controller;
+      if (ctrl != null) {
+        try { ctrl.resumeTimers(); } catch (_) {}
+        try { ctrl.resume(); } catch (_) {}
+      }
       _syncActiveTabMedia();
     }
   }
