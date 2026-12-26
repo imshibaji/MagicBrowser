@@ -10,7 +10,7 @@ void main() {
       expect(AppMeta.githubRepo, 'imshibaji/MagicBrowser');
       expect(AppMeta.version, '1.0.73');
       expect(AppMeta.buildNumber, 74);
-      expect(AppMeta.fullVersion, 'v1.0.73+73');
+      expect(AppMeta.fullVersion, 'v1.0.73+74');
       expect(AppMeta.homeUrl, startsWith('https://'));
       expect(AppMeta.userAgentMobile, isNotEmpty);
     });
