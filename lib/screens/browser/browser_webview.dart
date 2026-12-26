@@ -194,32 +194,10 @@ extension _BrowserWebViewExt on _BrowserScreenState {
             navigationAction.isForMainFrame &&
             navigationAction.hasGesture == false &&
             t.url.startsWith('http')) {
-          try {
-            final curHost = Uri.parse(t.url).host.toLowerCase();
-            final nextHost = Uri.parse(reqUrl).host.toLowerCase();
-            final isSearchEngine = curHost.contains('google.') ||
-                curHost.contains('search.brave.com') ||
-                curHost.contains('duckduckgo.com') ||
-                curHost.contains('bing.com') ||
-                curHost.contains('search.yahoo.com') ||
-                curHost.contains('startpage.com') ||
-                curHost.contains('ecosia.org') ||
-                curHost.contains('yandex.');
-            if (!isSearchEngine &&
-                curHost.isNotEmpty &&
-                nextHost.isNotEmpty &&
-                curHost != nextHost &&
-                !nextHost.endsWith('.$curHost') &&
-                !curHost.endsWith('.$nextHost')) {
-              _rebuild(() => t.blockedAds++);
-              _createNewTab(
-                isIncognito: t.isIncognito,
-                initialUrl: reqUrl,
-                switchToTab: false,
-              );
-              return NavigationActionPolicy.CANCEL;
-            }
-          } catch (_) {}
+          if (AdBlockerService.isCrossDomainPopupBlocked(t.url, reqUrl)) {
+            _rebuild(() => t.blockedAds++);
+            return NavigationActionPolicy.CANCEL;
+          }
         }
         return NavigationActionPolicy.ALLOW;
       },
@@ -231,14 +209,17 @@ extension _BrowserWebViewExt on _BrowserScreenState {
           return false;
         }
         if (widget.settings.blockPopups) {
-          _rebuild(() => t.blockedAds++);
-          if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
-            _createNewTab(
-              isIncognito: t.isIncognito,
-              initialUrl: targetUrl,
-              switchToTab: false,
-            );
+          final isHttp = targetUrl.startsWith('http://') ||
+              targetUrl.startsWith('https://');
+          if (!isHttp ||
+              AdBlockerService.isCrossDomainPopupBlocked(t.url, targetUrl)) {
+            _rebuild(() => t.blockedAds++);
+            return false;
           }
+          _createNewTab(
+            isIncognito: t.isIncognito,
+            initialUrl: targetUrl,
+          );
           return false;
         }
         if (targetUrl.isNotEmpty) {

@@ -226,6 +226,74 @@ class AdBlockerService {
   /// Blocks intrusive window.open popups, pop-unders, and transparent
   /// full-screen click-hijack overlays on video pages without touching
   /// legitimate HTML5 <video>/<audio> players or normal links.
+
+  static const Set<String> _multiPartTlds = {
+    'co.uk', 'org.uk', 'ac.uk', 'gov.uk',
+    'com.au', 'net.au', 'org.au',
+    'co.in', 'net.in', 'org.in', 'gov.in',
+    'co.jp', 'ne.jp', 'or.jp',
+    'com.br', 'co.nz', 'co.za', 'com.sg', 'com.hk',
+  };
+
+  /// Returns true for well-known search engines whose result links should
+  /// stay allowed even when they navigate to a different domain.
+  static bool isSearchEngineHost(String host) {
+    final h = host.toLowerCase();
+    return h.contains('google.') ||
+        h.contains('search.brave.com') ||
+        h.contains('duckduckgo.com') ||
+        h.contains('bing.com') ||
+        h.contains('search.yahoo.com') ||
+        h.contains('startpage.com') ||
+        h.contains('ecosia.org') ||
+        h.contains('yandex.');
+  }
+
+  static String _registrableDomain(String host) {
+    final cleaned = host.toLowerCase().replaceAll(RegExp(r'\.$'), '');
+    final parts = cleaned.split('.').where((p) => p.isNotEmpty).toList();
+    if (parts.length <= 2) return cleaned;
+    final lastTwo = '${parts[parts.length - 2]}.${parts[parts.length - 1]}';
+    if (_multiPartTlds.contains(lastTwo) && parts.length >= 3) {
+      return '${parts[parts.length - 3]}.$lastTwo';
+    }
+    return lastTwo;
+  }
+
+  /// True when [currentUrl] and [targetUrl] belong to the same website/domain
+  /// (exact host, subdomain, or shared registrable base domain).
+  static bool isSameSiteUrl(String currentUrl, String targetUrl) {
+    try {
+      final curHost = Uri.parse(currentUrl).host.toLowerCase();
+      final nextHost = Uri.parse(targetUrl).host.toLowerCase();
+      if (curHost.isEmpty || nextHost.isEmpty) return false;
+      if (curHost == nextHost) return true;
+      if (nextHost.endsWith('.$curHost') || curHost.endsWith('.$nextHost')) {
+        return true;
+      }
+      return _registrableDomain(curHost) == _registrableDomain(nextHost);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// True when a popup or automatic redirect from [currentUrl] to [targetUrl]
+  /// targets a different website domain and should be blocked without opening
+  /// a new tab (search engines are excluded).
+  static bool isCrossDomainPopupBlocked(String currentUrl, String targetUrl) {
+    try {
+      if (!currentUrl.startsWith('http://') &&
+          !currentUrl.startsWith('https://')) {
+        return false;
+      }
+      final curHost = Uri.parse(currentUrl).host.toLowerCase();
+      if (isSearchEngineHost(curHost)) return false;
+      return !isSameSiteUrl(currentUrl, targetUrl);
+    } catch (_) {
+      return false;
+    }
+  }
+
   static const String popupAndRedirectShieldJs = r'''
   (function() {
     if (window.__vbPopupShieldInstalled) return;
@@ -241,9 +309,18 @@ class AdBlockerService {
         if (!s || s === 'about:blank' || adHostRe.test(s)) {
           return null;
         }
-        // Block cross-origin auto-popups (allow same-origin tabs)
+        // Block cross-domain ad popups (allow same-site tabs)
         const resolved = new URL(s, window.location.href);
-        if (resolved.origin !== window.location.origin) {
+        const curH = (window.location.hostname || '').toLowerCase();
+        const nextH = (resolved.hostname || '').toLowerCase();
+        const base = (h) => {
+          const p = h.split('.').filter(Boolean);
+          if (p.length <= 2) return h;
+          const last2 = p[p.length - 2] + '.' + p[p.length - 1];
+          const multi = /^(co\.uk|org\.uk|ac\.uk|gov\.uk|com\.au|net\.au|org\.au|co\.in|net\.in|org\.in|gov\.in|co\.jp|com\.br|co\.nz|co\.za)$/;
+          return (multi.test(last2) && p.length >= 3) ? (p[p.length - 3] + '.' + last2) : last2;
+        };
+        if (curH && nextH && base(curH) !== base(nextH)) {
           return null;
         }
       } catch (e) {
