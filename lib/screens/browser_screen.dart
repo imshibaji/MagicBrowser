@@ -53,6 +53,7 @@ class BrowserTabModel {
   final Map<String, DetectedVideo> detectedVideos = {};
   bool hasDrmProtectedVideo = false;
   String? drmVideoTitle;
+  String? lastSeenStreamUrl;
 
   BrowserTabModel({
     required this.id,
@@ -75,6 +76,7 @@ class BrowserTabModel {
     detectedVideos.clear();
     hasDrmProtectedVideo = false;
     drmVideoTitle = null;
+    lastSeenStreamUrl = null;
   }
 }
 
@@ -188,10 +190,6 @@ class _BrowserScreenState extends State<BrowserScreen>
         state == AppLifecycleState.paused) {
       _persistNormalTabs();
       if (widget.settings.backgroundPlayEnabled) {
-        _activeTab.controller?.evaluateJavascript(
-          source:
-              'if (window.__vbResumeBackgroundMedia) window.__vbResumeBackgroundMedia();',
-        );
         if (_activeTab.isVideoPlaying) {
           final host = Uri.tryParse(_activeTab.url)?.host ?? 'Magic Browser';
           BackgroundMediaService.start(
@@ -204,9 +202,7 @@ class _BrowserScreenState extends State<BrowserScreen>
     }
     if (state == AppLifecycleState.resumed) {
       BackgroundMediaService.stop();
-      _activeTab.controller?.evaluateJavascript(
-        source: 'window.__vbIsAppBackgrounded = false;',
-      );
+      _syncActiveTabMedia();
     }
   }
 

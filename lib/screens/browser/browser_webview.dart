@@ -324,11 +324,11 @@ extension _BrowserWebViewExt on _BrowserScreenState {
         }
       },
       onLoadResource: (controller, resource) {
-        if (t != _activeTab) return;
+        if (t != _activeTab || _isYouTubeUrl(t.url)) return;
         final rUrl = resource.url?.toString() ?? '';
         final lower = rUrl.toLowerCase();
         if (lower.startsWith('http') &&
-            !RegExp(r'(thumb|thumbnail|thumbs|preview|previews|sprite|hover|teaser)').hasMatch(lower) &&
+            !RegExp(r'(thumb|thumbnail|thumbs|preview|previews|sprite|hover|teaser|adserver|doubleclick|googlesyndication)').hasMatch(lower) &&
             (lower.contains('.mp4') ||
                 lower.contains('.webm') ||
                 lower.contains('.mkv') ||
@@ -336,21 +336,7 @@ extension _BrowserWebViewExt on _BrowserScreenState {
                 lower.contains('.m4v') ||
                 lower.contains('.m3u8') ||
                 lower.contains('.mpd'))) {
-          _registerDetectedVideo(t, {
-            'url': rUrl,
-            'title': t.title,
-            'pageUrl': t.url,
-            'streamType': lower.contains('.m3u8')
-                ? 'hls'
-                : (lower.contains('.mpd') ? 'dash' : 'direct'),
-            'mimeType': lower.contains('.webm')
-                ? 'video/webm'
-                : (lower.contains('.m3u8')
-                    ? 'application/x-mpegURL'
-                    : (lower.contains('.mpd')
-                        ? 'application/dash+xml'
-                        : 'video/mp4')),
-          });
+          t.lastSeenStreamUrl = rUrl;
         }
       },
       onDownloadStartRequest: (controller, downloadStartRequest) async {
@@ -365,16 +351,20 @@ extension _BrowserWebViewExt on _BrowserScreenState {
             RegExp(r'\.(mp4|webm|mkv|mov|m4v|m3u8|mpd|mp3|m4a|aac|ogg|wav|flac)(\?.*|#.*)?$').hasMatch(lower);
         final fileName = downloadStartRequest.suggestedFilename?.trim();
         final title = (fileName != null && fileName.isNotEmpty) ? fileName : t.title;
-        if (isMedia) {
-          await _registerDetectedVideo(t, {
-            'url': dUrl,
-            'title': title,
-            'pageUrl': t.url,
-            'streamType': lower.contains('.m3u8')
-                ? 'hls'
-                : (lower.contains('.mpd') ? 'dash' : 'direct'),
-            'mimeType': mime.isNotEmpty ? mime : 'video/mp4',
-          });
+        if (isMedia && !_isYouTubeUrl(t.url) && !_isYouTubeUrl(dUrl)) {
+          await _registerDetectedVideo(
+            t,
+            {
+              'url': dUrl,
+              'title': title,
+              'pageUrl': t.url,
+              'streamType': lower.contains('.m3u8')
+                  ? 'hls'
+                  : (lower.contains('.mpd') ? 'dash' : 'direct'),
+              'mimeType': mime.isNotEmpty ? mime : 'video/mp4',
+            },
+            forceReplace: true,
+          );
           if (mounted) _showDetectedVideosSheet();
         } else {
           final fileItem = DetectedVideo(

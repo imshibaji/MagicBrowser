@@ -143,15 +143,7 @@ class AdBlockerService {
       'iframe[src*="doubleclick"]',
       'iframe[src*="googlesyndication"]',
       'iframe[src*="adsterra"]',
-      'iframe[src*="propellerads"]',
-      'ytd-ad-slot-renderer',
-      'ytd-banner-promo-renderer',
-      'ytd-display-ad-renderer',
-      'ytd-in-feed-ad-layout-renderer',
-      'ytd-promoted-video-renderer',
-      'ytm-promoted-sparkles-web-renderer',
-      'ytm-companion-ad-renderer',
-      '#player-ads'
+      'iframe[src*="propellerads"]'
     ];
     let removed = 0;
     selectors.forEach((sel) => {
@@ -206,15 +198,9 @@ class AdBlockerService {
       if (player.classList.contains('ad-showing')) {
         if (savedMuted === null) savedMuted = video.muted;
         video.muted = true;
-        if (video.playbackRate < 8) {
-          try { video.playbackRate = 8; } catch (e) {}
-        }
       } else if (savedMuted !== null) {
         video.muted = savedMuted;
         savedMuted = null;
-        if (video.playbackRate > 2) {
-          try { video.playbackRate = 1; } catch (e) {}
-        }
       }
     };
 
@@ -301,11 +287,13 @@ class AdBlockerService {
   (function() {
     try {
       window.__vbIsTabActive = false;
+      const isYt = (window.location.hostname || '').toLowerCase().includes('youtube.com');
       const els = document.querySelectorAll('video, audio');
       for (let i = 0; i < els.length; i++) {
         const el = els[i];
         try {
           if (!el.paused && !el.ended) el.pause();
+          if (isYt) continue;
           if (el.dataset.vbOrigPreload === undefined) {
             el.dataset.vbOrigPreload = el.getAttribute('preload') || 'metadata';
           }

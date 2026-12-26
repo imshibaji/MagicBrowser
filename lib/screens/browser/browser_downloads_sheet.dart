@@ -3,11 +3,31 @@ part of '../browser_screen.dart';
 extension _BrowserDownloadsSheetExt on _BrowserScreenState {
   void _showDetectedVideosSheet() {
     final c = _activeTab.controller;
-    if (c != null) {
-      c.evaluateJavascript(source: kVideoSnifferUserScript).then((_) {
-        c.evaluateJavascript(
+    final isYt = _isYouTubeUrl(_activeTab.url);
+    if (c != null && !isYt) {
+      c.evaluateJavascript(source: kVideoSnifferUserScript).then((_) async {
+        await c.evaluateJavascript(
           source: 'if (window.__vidBrowserScanNow) window.__vidBrowserScanNow();',
         );
+        final fallback = _activeTab.lastSeenStreamUrl;
+        if (_activeTab.detectedVideos.isEmpty && fallback != null) {
+          final lower = fallback.toLowerCase();
+          await _registerDetectedVideo(_activeTab, {
+            'url': fallback,
+            'title': _activeTab.title,
+            'pageUrl': _activeTab.url,
+            'streamType': lower.contains('.m3u8')
+                ? 'hls'
+                : (lower.contains('.mpd') ? 'dash' : 'direct'),
+            'mimeType': lower.contains('.webm')
+                ? 'video/webm'
+                : (lower.contains('.m3u8')
+                    ? 'application/x-mpegURL'
+                    : (lower.contains('.mpd')
+                        ? 'application/dash+xml'
+                        : 'video/mp4')),
+          });
+        }
       });
     }
     final list = _activeTab.detectedVideos.values.toList().reversed.toList();
