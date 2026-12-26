@@ -486,7 +486,7 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       if (!hasNewW && !hasNewH && !hasNewDur && !hasNewPoster && !hasNewLen && !hasBetterTitle) return;
       final merged = DetectedVideo(
         url: existing.url,
-        title: hasBetterTitle ? incomingTitle : existing.title,
+        title: (hasBetterTitle && incomingTitle != null) ? incomingTitle : existing.title,
         pageUrl: existing.pageUrl,
         streamType: existing.streamType,
         mimeType: (incomingMime != null && incomingMime.isNotEmpty)
