@@ -120,10 +120,16 @@ extension _BrowserNavigationExt on _BrowserScreenState {
     _rebuild(() {
       _tabs.add(tab);
       if (switchToTab) {
+        for (final other in _tabs) {
+          if (other != tab) other.isVideoPlaying = false;
+        }
         _activeTabIndex = _tabs.length - 1;
         _syncUrlController(tab);
       }
     });
+    if (switchToTab) {
+      _syncActiveTabMedia();
+    }
     if (!isIncognito) {
       _persistNormalTabs();
     }
@@ -156,14 +162,38 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       }
       _syncUrlController(_activeTab);
     });
+    _syncActiveTabMedia();
     _persistNormalTabs();
+  }
+
+  void _syncActiveTabMedia() {
+    for (int i = 0; i < _tabs.length; i++) {
+      final t = _tabs[i];
+      final isActive = i == _activeTabIndex;
+      if (isActive) {
+        t.controller?.evaluateJavascript(
+          source: AdBlockerService.resumeActiveTabMediaJs,
+        );
+      } else {
+        if (t.isVideoPlaying) {
+          t.isVideoPlaying = false;
+        }
+        t.controller?.evaluateJavascript(
+          source: AdBlockerService.pauseInactiveTabMediaJs,
+        );
+      }
+    }
   }
 
   void _selectTab(int index) {
     _rebuild(() {
       _activeTabIndex = index;
       _syncUrlController(_activeTab);
+      for (int i = 0; i < _tabs.length; i++) {
+        if (i != index) _tabs[i].isVideoPlaying = false;
+      }
     });
+    _syncActiveTabMedia();
     _persistNormalTabs();
   }
 
@@ -234,6 +264,8 @@ extension _BrowserNavigationExt on _BrowserScreenState {
       tab.url = urlStr;
       tab.progress = 0.1;
       tab.loadError = null;
+      tab.crossDomainRedirectCount = 0;
+      tab.lastCrossDomainRedirectAt = null;
       tab.clearDetected();
       tab.hasLoadedWebView = true;
       _urlController.text = urlStr;

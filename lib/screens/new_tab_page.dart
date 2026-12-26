@@ -18,6 +18,7 @@ class NewTabPage extends StatelessWidget {
   final VoidCallback onToggleShields;
   final VoidCallback onOpenDownloads;
   final VoidCallback onOpenConverter;
+  final VoidCallback? onOpenEditor;
   final VoidCallback onOpenIncognito;
   final VoidCallback onOpenSettings;
 
@@ -33,6 +34,7 @@ class NewTabPage extends StatelessWidget {
     required this.onToggleShields,
     required this.onOpenDownloads,
     required this.onOpenConverter,
+    this.onOpenEditor,
     required this.onOpenIncognito,
     required this.onOpenSettings,
   });
@@ -224,6 +226,7 @@ class NewTabPage extends StatelessWidget {
                               child: _MediaHubGlassCard(
                                 onOpenDownloads: onOpenDownloads,
                                 onOpenConverter: onOpenConverter,
+                                onOpenEditor: onOpenEditor,
                               ),
                             ),
                             const SizedBox(width: 14),
@@ -251,6 +254,7 @@ class NewTabPage extends StatelessWidget {
                             _MediaHubGlassCard(
                               onOpenDownloads: onOpenDownloads,
                               onOpenConverter: onOpenConverter,
+                              onOpenEditor: onOpenEditor,
                             ),
                             const SizedBox(height: 10),
                             _PrivacyShieldGlassCard(

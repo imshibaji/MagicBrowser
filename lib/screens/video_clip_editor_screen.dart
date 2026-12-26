@@ -73,6 +73,12 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
     if (l.endsWith('.webm')) return 'video/webm';
     if (l.endsWith('.mkv')) return 'video/x-matroska';
     if (l.endsWith('.mov')) return 'video/quicktime';
+    if (l.endsWith('.mp3')) return 'audio/mpeg';
+    if (l.endsWith('.m4a')) return 'audio/mp4';
+    if (l.endsWith('.aac')) return 'audio/aac';
+    if (l.endsWith('.ogg')) return 'audio/ogg';
+    if (l.endsWith('.wav')) return 'audio/wav';
+    if (l.endsWith('.flac')) return 'audio/flac';
     return 'video/mp4';
   }
 
@@ -125,7 +131,9 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
       }
       if (dur <= 0) dur = task.video.durationSeconds ?? 0;
       await _startLocalServer(file);
-      final firstThumb = await VideoClipRenderService.extractFrameThumbnail(file.path, 0.0);
+      final firstThumb = VideoClipRenderService.isAudioPath(file.path)
+          ? null
+          : await VideoClipRenderService.extractFrameThumbnail(file.path, 0.0);
       if (!mounted) return;
       setState(() {
         _loading = false;
@@ -322,7 +330,10 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
       ]);
       _renderedPath = null;
     });
-    final thumb = await VideoClipRenderService.extractFrameThumbnail((_activeTask?.outputPath ?? ''), t);
+    final activePath = _activeTask?.outputPath ?? '';
+    final thumb = VideoClipRenderService.isAudioPath(activePath)
+        ? null
+        : await VideoClipRenderService.extractFrameThumbnail(activePath, t);
     if (!mounted || thumb == null) return;
     setState(() => secondClip.thumbnailPath = thumb);
   }
@@ -467,7 +478,7 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
         title: Text((_activeTask?.displayLabel ?? 'Video Editor'), maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
           IconButton(
-            tooltip: 'Open another video',
+            tooltip: 'Open video or audio',
             icon: const Icon(Icons.folder_open_rounded),
             onPressed: _rendering ? null : _showOpenVideoSheet,
           ),
@@ -488,7 +499,7 @@ class _VideoClipEditorScreenState extends State<VideoClipEditorScreen> {
                     child: FilledButton.icon(
                       onPressed: _showOpenVideoSheet,
                       icon: const Icon(Icons.folder_open_rounded),
-                      label: const Text('Open Video to Edit'),
+                      label: const Text('Open Video or Audio'),
                     ),
                   )
                 : Column(

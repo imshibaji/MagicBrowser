@@ -294,6 +294,55 @@ class AdBlockerService {
     }
   }
 
+
+  /// Pauses playback and stops buffering/preloading on inactive background tabs
+  /// without reloading the page or losing the user's playback position.
+  static const String pauseInactiveTabMediaJs = r'''
+  (function() {
+    try {
+      window.__vbIsTabActive = false;
+      const els = document.querySelectorAll('video, audio');
+      for (let i = 0; i < els.length; i++) {
+        const el = els[i];
+        try {
+          if (!el.paused && !el.ended) el.pause();
+          if (el.dataset.vbOrigPreload === undefined) {
+            el.dataset.vbOrigPreload = el.getAttribute('preload') || 'metadata';
+          }
+          el.setAttribute('preload', 'none');
+          if (el.dataset.vbWasMuted === undefined) {
+            el.dataset.vbWasMuted = el.muted ? '1' : '0';
+          }
+          el.muted = true;
+        } catch (e) {}
+      }
+    } catch (e) {}
+  })();
+  ''';
+
+  /// Restores preload and mute state on the active tab without reloading.
+  static const String resumeActiveTabMediaJs = r'''
+  (function() {
+    try {
+      window.__vbIsTabActive = true;
+      const els = document.querySelectorAll('video, audio');
+      for (let i = 0; i < els.length; i++) {
+        const el = els[i];
+        try {
+          if (el.dataset.vbOrigPreload !== undefined) {
+            el.setAttribute('preload', el.dataset.vbOrigPreload);
+            delete el.dataset.vbOrigPreload;
+          }
+          if (el.dataset.vbWasMuted !== undefined) {
+            el.muted = el.dataset.vbWasMuted === '1';
+            delete el.dataset.vbWasMuted;
+          }
+        } catch (e) {}
+      }
+    } catch (e) {}
+  })();
+  ''';
+
   static const String popupAndRedirectShieldJs = r'''
   (function() {
     if (window.__vbPopupShieldInstalled) return;

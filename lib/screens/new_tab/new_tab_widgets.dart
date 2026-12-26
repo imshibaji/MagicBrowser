@@ -281,10 +281,12 @@ class _StatMetric extends StatelessWidget {
 class _MediaHubGlassCard extends StatelessWidget {
   final VoidCallback onOpenDownloads;
   final VoidCallback onOpenConverter;
+  final VoidCallback? onOpenEditor;
 
   const _MediaHubGlassCard({
     required this.onOpenDownloads,
     required this.onOpenConverter,
+    this.onOpenEditor,
   });
 
   @override
@@ -345,11 +347,21 @@ class _MediaHubGlassCard extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: _GlassActionButton(
-                  label: '4K Converter',
+                  label: 'Convert',
                   icon: Icons.high_quality_rounded,
                   onTap: onOpenConverter,
                 ),
               ),
+              if (onOpenEditor != null) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _GlassActionButton(
+                    label: 'Edit',
+                    icon: Icons.content_cut_rounded,
+                    onTap: onOpenEditor!,
+                  ),
+                ),
+              ],
             ],
           ),
         ],

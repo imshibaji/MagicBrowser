@@ -292,7 +292,6 @@ class _HomeShellState extends State<HomeShell> {
           vpnService: widget.vpnService,
           updater: _updater,
           onUpdateFound: _showUpdateDialog,
-          onOpenVideoEditor: _openVideoEditorPage,
         ),
       ),
     );
@@ -306,6 +305,7 @@ class _HomeShellState extends State<HomeShell> {
       vpnService: widget.vpnService,
       onOpenDownloadsTab: _openDownloadsPage,
       onOpenConverterTab: _openConverterPage,
+      onOpenVideoEditorTab: _openVideoEditorPage,
       onOpenSettingsTab: _openSettingsPage,
       onOpenVpnTab: _openVpnPage,
     );

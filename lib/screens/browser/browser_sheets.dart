@@ -76,12 +76,26 @@ extension _BrowserSheetsExt on _BrowserScreenState {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 11),
                     ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        _closeTab(idx);
-                      },
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (t.isVideoPlaying)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: Icon(
+                              Icons.volume_up_rounded,
+                              size: 18,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _closeTab(idx);
+                          },
+                        ),
+                      ],
                     ),
                     onTap: () {
                       _selectTab(idx);

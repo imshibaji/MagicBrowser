@@ -50,6 +50,15 @@ extension _BrowserMenusExt on _BrowserScreenState {
                         widget.onOpenConverterTab();
                       },
                     ),
+                    if (widget.onOpenVideoEditorTab != null)
+                      _MenuQuickIcon(
+                        icon: Icons.content_cut_rounded,
+                        label: 'Edit',
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          widget.onOpenVideoEditorTab!();
+                        },
+                      ),
                   ],
                 ),
                 const Divider(height: 22),

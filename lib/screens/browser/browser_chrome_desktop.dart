@@ -107,6 +107,16 @@ extension _BrowserDesktopChromeExt on _BrowserScreenState {
                                 ),
                               ),
                             ),
+                            if (t.isVideoPlaying) ...[
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: Icon(
+                                  Icons.volume_up_rounded,
+                                  size: 14,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                              ),
+                            ],
                             InkWell(
                               borderRadius: BorderRadius.circular(10),
                               onTap: () => _closeTab(idx),

@@ -17,6 +17,7 @@ extension _BrowserWebViewExt on _BrowserScreenState {
         },
         onOpenDownloads: widget.onOpenDownloadsTab,
         onOpenConverter: widget.onOpenConverterTab,
+        onOpenEditor: widget.onOpenVideoEditorTab,
         onOpenIncognito: () => _createNewTab(isIncognito: true),
         onOpenSettings: widget.onOpenSettingsTab,
       );
@@ -87,6 +88,15 @@ extension _BrowserWebViewExt on _BrowserScreenState {
               final playing = m['isPlaying'] == true;
               final w = (m['width'] as num?)?.toInt();
               final h = (m['height'] as num?)?.toInt();
+              if (t != _activeTab && playing) {
+                t.controller?.evaluateJavascript(
+                  source: AdBlockerService.pauseInactiveTabMediaJs,
+                );
+                if (t.isVideoPlaying) {
+                  _rebuild(() => t.isVideoPlaying = false);
+                }
+                return null;
+              }
               if (t.isVideoPlaying != playing ||
                   (w != null && w > 0 && t.playingVideoWidth != w) ||
                   (h != null && h > 0 && t.playingVideoHeight != h)) {
@@ -190,13 +200,29 @@ extension _BrowserWebViewExt on _BrowserScreenState {
           _rebuild(() => t.blockedAds++);
           return NavigationActionPolicy.CANCEL;
         }
+        if (navigationAction.isForMainFrame &&
+            navigationAction.hasGesture == true) {
+          t.crossDomainRedirectCount = 0;
+          t.lastCrossDomainRedirectAt = null;
+        }
         if (widget.settings.blockPopups &&
             navigationAction.isForMainFrame &&
             navigationAction.hasGesture == false &&
             t.url.startsWith('http')) {
           if (AdBlockerService.isCrossDomainPopupBlocked(t.url, reqUrl)) {
-            _rebuild(() => t.blockedAds++);
-            return NavigationActionPolicy.CANCEL;
+            final now = DateTime.now();
+            final elapsed = t.lastCrossDomainRedirectAt == null
+                ? null
+                : now.difference(t.lastCrossDomainRedirectAt!);
+            final allowSingleRedirect = t.crossDomainRedirectCount == 0 &&
+                (elapsed == null || elapsed.inSeconds >= 12);
+            if (allowSingleRedirect) {
+              t.crossDomainRedirectCount = 1;
+              t.lastCrossDomainRedirectAt = now;
+            } else {
+              _rebuild(() => t.blockedAds++);
+              return NavigationActionPolicy.CANCEL;
+            }
           }
         }
         return NavigationActionPolicy.ALLOW;
@@ -250,6 +276,11 @@ extension _BrowserWebViewExt on _BrowserScreenState {
       },
       onLoadStop: (controller, url) async {
         _pullToRefreshController?.endRefreshing();
+        if (t != _activeTab) {
+          await controller.evaluateJavascript(
+            source: AdBlockerService.pauseInactiveTabMediaJs,
+          );
+        }
         if (t.nightMode) {
           await controller.evaluateJavascript(
             source: BackgroundMediaJs.toggleNightModeScript,
@@ -291,6 +322,7 @@ extension _BrowserWebViewExt on _BrowserScreenState {
         }
       },
       onLoadResource: (controller, resource) {
+        if (t != _activeTab) return;
         final rUrl = resource.url?.toString() ?? '';
         final lower = rUrl.toLowerCase();
         if (lower.startsWith('http') &&

@@ -73,6 +73,16 @@ class ClipRenderOutput {
 class VideoClipRenderService {
   VideoClipRenderService._();
 
+  static bool isAudioPath(String path) {
+    final l = path.toLowerCase();
+    return l.endsWith('.mp3') ||
+        l.endsWith('.m4a') ||
+        l.endsWith('.aac') ||
+        l.endsWith('.ogg') ||
+        l.endsWith('.wav') ||
+        l.endsWith('.flac');
+  }
+
   /// Extracts a single JPEG frame thumbnail at [atSeconds] for clip card previews.
   static Future<String?> extractFrameThumbnail(
     String sourcePath,
@@ -114,12 +124,15 @@ class VideoClipRenderService {
     final safeBase = baseName.isEmpty ? 'video' : baseName;
 
     final sourceFile = File(sourcePath);
-    String candidate = '${outDir.path}/$safeBase.mp4';
+    final outExt = isAudioPath(sourcePath)
+        ? (rawName.toLowerCase().endsWith('.mp3') ? '.mp3' : '.m4a')
+        : '.mp4';
+    String candidate = '${outDir.path}/$safeBase$outExt';
     if (candidate == sourceFile.path || await File(candidate).exists()) {
-      candidate = '${outDir.path}/${safeBase}_edited.mp4';
+      candidate = '${outDir.path}/${safeBase}_edited$outExt';
       int idx = 2;
       while (await File(candidate).exists()) {
-        candidate = '${outDir.path}/${safeBase}_edited_$idx.mp4';
+        candidate = '${outDir.path}/${safeBase}_edited_$idx$outExt';
         idx++;
       }
     }
@@ -159,8 +172,12 @@ class VideoClipRenderService {
     final br = preset.videoBitrateKbps > 0
         ? '-maxrate ${preset.videoBitrateKbps}k -bufsize ${preset.videoBitrateKbps * 2}k '
         : '';
-    final encCmd =
-        '-ss $start -i "$inputPath" -t $dur $vf-c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p $br-c:a aac -b:a ${preset.audioBitrateKbps}k -movflags +faststart -y "$outputPath"';
+    final isAudio = isAudioPath(inputPath);
+    final encCmd = isAudio
+        ? (outputPath.toLowerCase().endsWith('.mp3')
+            ? '-ss $start -i "$inputPath" -t $dur -vn -c:a libmp3lame -b:a ${preset.audioBitrateKbps}k -y "$outputPath"'
+            : '-ss $start -i "$inputPath" -t $dur -vn -c:a aac -b:a ${preset.audioBitrateKbps}k -movflags +faststart -y "$outputPath"')
+        : '-ss $start -i "$inputPath" -t $dur $vf-c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p $br-c:a aac -b:a ${preset.audioBitrateKbps}k -movflags +faststart -y "$outputPath"';
     final es = await FFmpegKit.execute(encCmd);
     return ReturnCode.isSuccess(await es.getReturnCode()) &&
         await _validFile(outputPath);
@@ -217,7 +234,8 @@ class VideoClipRenderService {
         final segPaths = <String>[];
         for (int i = 0; i < keptClips.length; i++) {
           onStatus?.call('Cutting clip ${i + 1} of ${keptClips.length}...');
-          final segPath = '${tempDir.path}/seg_$i.mp4';
+          final segExt = isAudioPath(sourcePath) ? (outPath.toLowerCase().endsWith('.mp3') ? '.mp3' : '.m4a') : '.mp4';
+          final segPath = '${tempDir.path}/seg_$i$segExt';
           final cutOk = await _cutSegment(
             sourcePath,
             segPath,
@@ -262,8 +280,11 @@ class VideoClipRenderService {
         );
       }
 
-      onStatus?.call('Saving to Gallery...');
-      final savedGallery = await saveToGallery(outPath);
+      bool savedGallery = false;
+      if (!isAudioPath(outPath)) {
+        onStatus?.call('Saving to Gallery...');
+        savedGallery = await saveToGallery(outPath);
+      }
       return ClipRenderOutput(
         success: true,
         outputPath: outPath,

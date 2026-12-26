@@ -47,6 +47,8 @@ class BrowserTabModel {
   bool isVideoPlaying;
   int? playingVideoWidth;
   int? playingVideoHeight;
+  int crossDomainRedirectCount = 0;
+  DateTime? lastCrossDomainRedirectAt;
   InAppWebViewController? controller;
   final Map<String, DetectedVideo> detectedVideos = {};
   bool hasDrmProtectedVideo = false;
@@ -82,6 +84,7 @@ class BrowserScreen extends StatefulWidget {
   final VpnService? vpnService;
   final VoidCallback onOpenDownloadsTab;
   final VoidCallback onOpenConverterTab;
+  final VoidCallback? onOpenVideoEditorTab;
   final VoidCallback onOpenSettingsTab;
   final VoidCallback? onOpenVpnTab;
 
@@ -92,6 +95,7 @@ class BrowserScreen extends StatefulWidget {
     this.vpnService,
     required this.onOpenDownloadsTab,
     required this.onOpenConverterTab,
+    this.onOpenVideoEditorTab,
     required this.onOpenSettingsTab,
     this.onOpenVpnTab,
   });

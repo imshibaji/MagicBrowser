@@ -16,7 +16,6 @@ class SettingsScreen extends StatelessWidget {
   final AutoUpdateService? updater;
   final void Function(UpdateInfo)? onUpdateFound;
   final VoidCallback? onDataCleared;
-  final VoidCallback? onOpenVideoEditor;
 
   const SettingsScreen({
     super.key,
@@ -25,7 +24,6 @@ class SettingsScreen extends StatelessWidget {
     this.updater,
     this.onUpdateFound,
     this.onDataCleared,
-    this.onOpenVideoEditor,
   });
 
   Future<void> _clearAllBrowsingData(BuildContext context) async {
@@ -325,16 +323,6 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 isThreeLine: true,
               ),
-              if (onOpenVideoEditor != null) ...[
-                const _SectionHeader('Media Tools'),
-                ListTile(
-                  leading: const Icon(Icons.content_cut_rounded),
-                  title: const Text('Video Clip Editor'),
-                  subtitle: const Text('Open, trim, cut & render any downloaded or local video (120p–4K)'),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: onOpenVideoEditor,
-                ),
-              ],
             ],
           );
         },
