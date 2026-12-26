@@ -214,10 +214,12 @@ extension _BrowserWebViewExt on _BrowserScreenState {
             final elapsed = t.lastCrossDomainRedirectAt == null
                 ? null
                 : now.difference(t.lastCrossDomainRedirectAt!);
-            final allowSingleRedirect = t.crossDomainRedirectCount == 0 &&
-                (elapsed == null || elapsed.inSeconds >= 12);
-            if (allowSingleRedirect) {
-              t.crossDomainRedirectCount = 1;
+            final windowExpired = elapsed != null && elapsed.inSeconds >= 12;
+            if (windowExpired) {
+              t.crossDomainRedirectCount = 0;
+            }
+            if (t.crossDomainRedirectCount < 5) {
+              t.crossDomainRedirectCount++;
               t.lastCrossDomainRedirectAt = now;
             } else {
               _rebuild(() => t.blockedAds++);
